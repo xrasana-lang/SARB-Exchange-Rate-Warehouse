@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project: local data files (the code to re-fetch them is in Git instead)
+data/
