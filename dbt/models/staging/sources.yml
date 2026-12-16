@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Untouched, append-only copies of what the SARB API returned, loaded by src/load_raw.py (not by dbt).
+    schema: raw
+    tables:
+      - name: sarb_observations
+        description: One row per distinct API record per series. A revised value is stored as a new row, never an overwrite.
