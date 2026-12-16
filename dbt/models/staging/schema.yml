@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: stg_sarb_observations
+    description: Typed view over raw SARB records. One row per stored version of each (series, period); is_current marks the newest version.
+    columns:
+      - name: raw_id
+        description: Primary key of the raw row this record came from (lineage).
+        data_tests:
+          - not_null
+          - unique
+      - name: series_code
+        description: SARB series code, attached by the loader because the history response does not contain it.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['EXCX135D', 'MMRD000A', 'CPI1000F']
+      - name: period
+        description: Observation date.
+        data_tests:
+          - not_null
+      - name: value
+        description: Observed value as NUMERIC, never float.
+        data_tests:
+          - not_null
+      - name: is_current
+        description: True for the newest stored version of each series and period.
+        data_tests:
+          - not_null
