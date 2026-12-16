@@ -30,3 +30,12 @@ models:
   sarb_dbt:
     staging:
       +materialized: view
+
+# Seeds: small reference CSVs loaded into the database by `dbt seed`.
+seeds:
+  sarb_dbt:
+    known_gaps:
+      +column_types:
+        series_code: text
+        gap_date: date
+        reason: text
