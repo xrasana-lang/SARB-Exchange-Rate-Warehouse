@@ -16,3 +16,22 @@ models:
           - accepted_values:
               arguments:
                 values: ['daily (weekdays)', 'monthly']
+  - name: fct_observations
+    description: One row per series and period holding the current value. Built from the current version of each observation in staging.
+    columns:
+      - name: series_code
+        description: SARB series code; links to dim_series.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_series')
+                field: series_code
+      - name: period
+        description: Date the observation refers to.
+        data_tests:
+          - not_null
+      - name: value
+        description: Current value for this series and period.
+        data_tests:
+          - not_null
