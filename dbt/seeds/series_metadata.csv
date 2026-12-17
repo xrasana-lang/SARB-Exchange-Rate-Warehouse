@@ -1,0 +1,4 @@
+series_code,series_name,frequency,unit,description
+EXCX135D,USD/ZAR exchange rate,daily (weekdays),Rand per 1 US Dollar,Daily USD/ZAR rate from the SARB API
+MMRD000A,Prime lending rate,daily (weekdays),percent per annum,Prime lending rate; a step series published every weekday
+CPI1000F,Consumer price index,monthly,percent year-on-year,CPI 12-term percentage change; one value per month-end

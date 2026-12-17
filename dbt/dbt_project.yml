@@ -30,6 +30,9 @@ models:
   sarb_dbt:
     staging:
       +materialized: view
+    warehouse:
+      +materialized: table
+      +schema: warehouse
 
 # Seeds: small reference CSVs loaded into the database by `dbt seed`.
 seeds:
