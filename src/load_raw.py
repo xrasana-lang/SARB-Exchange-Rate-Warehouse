@@ -1,14 +1,18 @@
-"""Incrementally load SARB time series history into raw.sarb_observations.
+"""Load SARB time series history into raw.sarb_observations.
 
-For each series: find the newest stored Period, re-fetch from a lookback
-before it (to catch revised values), and insert. Append-only and idempotent.
+Normal mode: for each series, find the newest stored Period, re-fetch from a
+lookback before it (to catch revised values), and insert.
+Backfill mode: for each series, fetch the older range from BACKFILL_FROM up to
+the oldest stored Period, and insert.
+Append-only and idempotent in both modes.
 
 Usage: uv run --env-file .env python src/load_raw.py [FIRST_LOAD_START]
+       uv run --env-file .env python src/load_raw.py --backfill-from yyyy-MM-dd
        FIRST_LOAD_START (yyyy-MM-dd) only matters for a series with no rows yet.
 """
 
+import argparse
 import os
-import sys
 import uuid
 from datetime import date, timedelta
 
@@ -28,6 +32,12 @@ SERIES = {
 
 LATEST_SQL = """
 SELECT max((payload->>'Period')::timestamp)
+FROM raw.sarb_observations
+WHERE series_code = %s
+"""
+
+OLDEST_SQL = """
+SELECT min((payload->>'Period')::timestamp)
 FROM raw.sarb_observations
 WHERE series_code = %s
 """
@@ -52,6 +62,11 @@ ORDER BY 1
 """
 
 
+def iso_date(text):
+    """Validate yyyy-MM-dd and return it unchanged as a string."""
+    return date.fromisoformat(text).isoformat()
+
+
 def fetch_series(code, start, end):
     url = f"{BASE_URL}/WebIndicators/Shared/GetTimeseriesObservations/{code}/{start}/{end}"
     response = requests.get(url, timeout=30)
@@ -59,7 +74,7 @@ def fetch_series(code, start, end):
     return url, response.text
 
 
-def main(first_start):
+def main(first_start, backfill_from=None):
     load_id = uuid.uuid4()
     end = date.today().isoformat()
     print(f"load_id: {load_id}")
@@ -78,13 +93,24 @@ def main(first_start):
         for code, lookback_days in SERIES.items():
             cur.execute(LATEST_SQL, (code,))
             latest = cur.fetchone()[0]
-            if latest is None:
+            series_end = end
+            if backfill_from:
+                cur.execute(OLDEST_SQL, (code,))
+                oldest = cur.fetchone()[0]
+                start = backfill_from
+                if oldest is not None:
+                    series_end = oldest.date().isoformat()
+                if start >= series_end:
+                    print(f"{code}: backfill start {start} is not before {series_end}, nothing to fetch")
+                    continue
+                print(f"{code}: backfill, fetching {start} to {series_end}")
+            elif latest is None:
                 start = first_start
                 print(f"{code}: no data yet, first load from {start}")
             else:
                 start = (latest.date() - timedelta(days=lookback_days)).isoformat()
                 print(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
-            fetched[code] = fetch_series(code, start, end)
+            fetched[code] = fetch_series(code, start, series_end)
     conn.rollback()  # the reads above opened a transaction; end it cleanly
 
     # 2. Write everything in one transaction.
@@ -106,4 +132,8 @@ def main(first_start):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_FIRST_START)
+    parser = argparse.ArgumentParser(description="Load SARB history into the raw layer.")
+    parser.add_argument("first_start", nargs="?", default=DEFAULT_FIRST_START, type=iso_date)
+    parser.add_argument("--backfill-from", type=iso_date, default=None)
+    args = parser.parse_args()
+    main(args.first_start, args.backfill_from)
