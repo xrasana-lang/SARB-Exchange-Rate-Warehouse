@@ -74,6 +74,24 @@ def fetch_series(code, start, end):
     return url, response.text
 
 
+def plan_window(lookback_days, latest, oldest, end, first_start, backfill_from):
+    """Decide one series' fetch window. Pure: no database, no network.
+
+    latest / oldest: newest / oldest stored Period as datetimes, or None.
+    Returns (mode, start, series_end); mode is 'skip', 'backfill',
+    'first_load' or 'incremental'.
+    """
+    if backfill_from:
+        series_end = oldest.date().isoformat() if oldest is not None else end
+        if backfill_from >= series_end:
+            return "skip", backfill_from, series_end
+        return "backfill", backfill_from, series_end
+    if latest is None:
+        return "first_load", first_start, end
+    start = (latest.date() - timedelta(days=lookback_days)).isoformat()
+    return "incremental", start, end
+
+
 def main(first_start, backfill_from=None):
     load_id = uuid.uuid4()
     end = date.today().isoformat()
@@ -93,22 +111,21 @@ def main(first_start, backfill_from=None):
         for code, lookback_days in SERIES.items():
             cur.execute(LATEST_SQL, (code,))
             latest = cur.fetchone()[0]
-            series_end = end
+            oldest = None
             if backfill_from:
                 cur.execute(OLDEST_SQL, (code,))
                 oldest = cur.fetchone()[0]
-                start = backfill_from
-                if oldest is not None:
-                    series_end = oldest.date().isoformat()
-                if start >= series_end:
-                    print(f"{code}: backfill start {start} is not before {series_end}, nothing to fetch")
-                    continue
+            mode, start, series_end = plan_window(
+                lookback_days, latest, oldest, end, first_start, backfill_from
+            )
+            if mode == "skip":
+                print(f"{code}: backfill start {start} is not before {series_end}, nothing to fetch")
+                continue
+            if mode == "backfill":
                 print(f"{code}: backfill, fetching {start} to {series_end}")
-            elif latest is None:
-                start = first_start
+            elif mode == "first_load":
                 print(f"{code}: no data yet, first load from {start}")
             else:
-                start = (latest.date() - timedelta(days=lookback_days)).isoformat()
                 print(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
             fetched[code] = fetch_series(code, start, series_end)
     conn.rollback()  # the reads above opened a transaction; end it cleanly
