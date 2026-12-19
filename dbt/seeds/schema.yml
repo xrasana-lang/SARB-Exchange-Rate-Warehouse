@@ -1,0 +1,21 @@
+version: 2
+
+seeds:
+  - name: sa_public_holidays
+    columns:
+      - name: holiday_date
+        data_tests:
+          - unique
+          - not_null
+
+  - name: known_gaps
+    columns:
+      - name: series_code
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['EXCX135D', 'MMRD000A']
+      - name: gap_date
+        data_tests:
+          - not_null
