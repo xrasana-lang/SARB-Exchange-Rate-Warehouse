@@ -13,6 +13,8 @@ from pathlib import Path
 from prefect import flow, get_run_logger, task
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DBT = str(Path(sys.executable).parent / "dbt")
+DBT_DIRS = ["--project-dir", "dbt", "--profiles-dir", "dbt"]
 
 
 def run_command(command):
@@ -36,9 +38,33 @@ def load_raw():
     run_command([sys.executable, "src/load_raw.py"])
 
 
+@task
+def dbt_seed():
+    run_command([DBT, "seed", *DBT_DIRS])
+
+
+@task
+def dbt_run():
+    run_command([DBT, "run", *DBT_DIRS])
+
+
+@task
+def dbt_test():
+    run_command([DBT, "test", *DBT_DIRS])
+
+
+@task
+def dbt_source_freshness():
+    run_command([DBT, "source", "freshness", *DBT_DIRS])
+
+
 @flow
 def sarb_pipeline():
     load_raw()
+    dbt_seed()
+    dbt_run()
+    dbt_test()
+    dbt_source_freshness()
 
 
 if __name__ == "__main__":
