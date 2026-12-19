@@ -5,6 +5,7 @@ requires-python = ">=3.14"
 dependencies = [
     "dbt-postgres>=1.11.0",
     "pandas>=3.1.2",
+    "prefect>=3.9.8",
     "psycopg[binary]>=3.3.10",
     "requests>=2.34.2",
 ]
