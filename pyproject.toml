@@ -8,3 +8,15 @@ dependencies = [
     "psycopg[binary]>=3.3.10",
     "requests>=2.34.2",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "integration: tests that need a real Postgres database",
+]
