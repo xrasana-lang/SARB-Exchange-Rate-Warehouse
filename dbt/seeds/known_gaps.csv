@@ -1,3 +1,4 @@
 series_code,gap_date,reason
-EXCX135D,2026-11-04,No observation returned by the SARB API; cause not confirmed
-MMRD000A,2026-11-04,No observation returned by the SARB API; cause not confirmed
+MMRD000A,2022-11-01,No observation returned by the SARB API (checked directly 2026-12-18); cause not confirmed
+MMRD000A,2025-11-06,No observation returned by the SARB API (checked directly 2026-12-18); cause not confirmed
+MMRD000A,2025-11-07,No observation returned by the SARB API (checked directly 2026-12-18); cause not confirmed

@@ -1,5 +1,7 @@
 -- Fails with one row per unexplained missing weekday in a daily series.
--- "Unexplained" = no current observation AND not listed in the known_gaps seed.
+-- "Unexplained" = no current observation AND not a South African public
+-- holiday (sa_public_holidays seed) AND not listed for that series in the
+-- known_gaps seed.
 -- Daily series only: CPI is monthly and gets its own test.
 
 with daily_series as (
@@ -44,5 +46,8 @@ left join observed as o
 left join {{ ref('known_gaps') }} as k
     on k.series_code = e.series_code
    and k.gap_date = e.expected_date
+left join {{ ref('sa_public_holidays') }} as h
+    on h.holiday_date = e.expected_date
 where o.period is null
   and k.gap_date is null
+  and h.holiday_date is null
