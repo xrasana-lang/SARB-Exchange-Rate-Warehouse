@@ -1,11 +1,13 @@
 """Unit tests for the SARB raw loader. No database and no network."""
 
+from datetime import datetime
+
 import pytest
 
 import requests
 
 import load_raw
-from load_raw import iso_date
+from load_raw import iso_date, plan_window
 
 
 def test_iso_date_returns_valid_date_unchanged():
@@ -65,3 +67,47 @@ def test_fetch_series_raises_on_http_error(monkeypatch):
 
     with pytest.raises(requests.HTTPError):
         load_raw.fetch_series("EXCX135D", "2026-12-01", "2026-12-17")
+
+
+END = "2026-12-19"
+
+
+def test_plan_window_incremental_daily_uses_lookback():
+    result = plan_window(14, datetime(2026, 12, 17), None, END, "2020-01-01", None)
+    assert result == ("incremental", "2026-12-03", END)
+
+
+def test_plan_window_incremental_cpi_uses_longer_lookback():
+    result = plan_window(100, datetime(2026, 11, 30), None, END, "2020-01-01", None)
+    assert result == ("incremental", "2026-08-22", END)
+
+
+def test_plan_window_first_load_when_nothing_stored():
+    result = plan_window(14, None, None, END, "2020-01-01", None)
+    assert result == ("first_load", "2020-01-01", END)
+
+
+def test_plan_window_backfill_ends_at_oldest_stored_period():
+    result = plan_window(
+        14, datetime(2026, 12, 17), datetime(2020, 1, 2), END, "2020-01-01", "2020-01-01"
+    )
+    assert result == ("backfill", "2020-01-01", "2020-01-02")
+
+
+def test_plan_window_backfill_skips_when_start_equals_oldest():
+    result = plan_window(
+        14, datetime(2026, 12, 17), datetime(2020, 1, 2), END, "2020-01-01", "2020-01-02"
+    )
+    assert result == ("skip", "2020-01-02", "2020-01-02")
+
+
+def test_plan_window_backfill_skips_when_start_is_after_oldest():
+    result = plan_window(
+        14, datetime(2026, 12, 17), datetime(2020, 1, 2), END, "2020-01-01", "2021-06-01"
+    )
+    assert result == ("skip", "2021-06-01", "2020-01-02")
+
+
+def test_plan_window_backfill_with_nothing_stored_runs_to_today():
+    result = plan_window(14, None, None, END, "2020-01-01", "2020-01-01")
+    assert result == ("backfill", "2020-01-01", END)
