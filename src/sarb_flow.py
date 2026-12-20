@@ -16,6 +16,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DBT = str(Path(sys.executable).parent / "dbt")
 DBT_DIRS = ["--project-dir", "dbt", "--profiles-dir", "dbt"]
 
+# load_raw is safe to retry: it fetches first, writes in one transaction, and
+# skips rows it already stored. Delays are in seconds (30 s, 2 min, 5 min).
+LOAD_RETRIES = 3
+LOAD_RETRY_DELAYS = [30, 120, 300]
+
 
 def run_command(command):
     """Run a command from the project root; raise if it exits non-zero."""
@@ -33,7 +38,7 @@ def run_command(command):
         )
 
 
-@task
+@task(retries=LOAD_RETRIES, retry_delay_seconds=LOAD_RETRY_DELAYS)
 def load_raw():
     run_command([sys.executable, "src/load_raw.py"])
 
