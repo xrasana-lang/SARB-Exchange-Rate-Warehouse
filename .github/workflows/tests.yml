@@ -58,4 +58,4 @@ jobs:
           done
 
       - name: Run the tests
-        run: uv run pytest -v
+        run: env -u POSTGRES_DB uv run pytest -v
