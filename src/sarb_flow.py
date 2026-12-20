@@ -6,8 +6,10 @@ its state, and a failed step fails the whole flow.
 Usage: uv run --env-file .env python src/sarb_flow.py
 """
 
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from prefect import flow, get_run_logger, task
@@ -23,7 +25,10 @@ LOAD_RETRY_DELAYS = [30, 120, 300]
 
 
 def run_command(command):
-    """Run a command from the project root; raise if it exits non-zero."""
+    """Run a command from the project root; raise if it exits non-zero.
+
+    Returns the non-empty output lines so the flow can summarise them.
+    """
     logger = get_run_logger()
     logger.info("Running: %s", " ".join(command))
     process = subprocess.Popen(
@@ -34,19 +39,35 @@ def run_command(command):
         text=True,
         bufsize=1,
     )
+    lines = []
     for line in process.stdout:
         if line.strip():
             logger.info("%s", line.rstrip())
+            lines.append(line.rstrip())
     returncode = process.wait()
     if returncode != 0:
         raise RuntimeError(
             f"Command failed with exit code {returncode}: {' '.join(command)}"
         )
+    return lines
+
+
+def build_summary(load_lines, test_lines, seconds):
+    """One line describing the run, built from what the commands printed."""
+    inserted = [
+        int(n)
+        for line in load_lines
+        for n in re.findall(r"inserted (\d+) new rows", line)
+    ]
+    new_rows = str(sum(inserted)) if inserted else "unknown"
+    dbt_line = next((line for line in test_lines if "Done." in line), "")
+    dbt_result = dbt_line.split("Done.", 1)[1].strip() if dbt_line else "unknown"
+    return f"new raw rows: {new_rows}; dbt test: {dbt_result}; took {seconds:.0f}s"
 
 
 @task(retries=LOAD_RETRIES, retry_delay_seconds=LOAD_RETRY_DELAYS)
 def load_raw():
-    run_command([sys.executable, "src/load_raw.py"])
+    return run_command([sys.executable, "src/load_raw.py"])
 
 
 @task
@@ -61,7 +82,7 @@ def dbt_run():
 
 @task
 def dbt_test():
-    run_command([DBT, "test", *DBT_DIRS])
+    return run_command([DBT, "test", *DBT_DIRS])
 
 
 @task
@@ -71,11 +92,17 @@ def dbt_source_freshness():
 
 @flow
 def sarb_pipeline():
-    load_raw()
+    logger = get_run_logger()
+    started = time.monotonic()
+    load_lines = load_raw()
     dbt_seed()
     dbt_run()
-    dbt_test()
+    test_lines = dbt_test()
     dbt_source_freshness()
+    logger.info(
+        "Run summary: %s",
+        build_summary(load_lines, test_lines, time.monotonic() - started),
+    )
 
 
 if __name__ == "__main__":
