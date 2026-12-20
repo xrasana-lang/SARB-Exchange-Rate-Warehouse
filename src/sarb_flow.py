@@ -3,13 +3,15 @@
 Runs the pipeline steps in order. Each step is a task, so Prefect records
 its state, and a failed step fails the whole flow.
 
-Usage: uv run --env-file .env python src/sarb_flow.py
+Usage: uv run --env-file .env python src/sarb_flow.py [--backfill-from YYYY-MM-DD]
 """
 
+import argparse
 import re
 import subprocess
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 from prefect import flow, get_run_logger, task
@@ -65,9 +67,22 @@ def build_summary(load_lines, test_lines, seconds):
     return f"new raw rows: {new_rows}; dbt test: {dbt_result}; took {seconds:.0f}s"
 
 
+def load_command(backfill_from=None):
+    """Build the loader command; reject a bad date before anything runs."""
+    command = [sys.executable, "src/load_raw.py"]
+    if backfill_from:
+        parsed = date.fromisoformat(backfill_from)
+        if parsed.isoformat() != backfill_from:
+            raise ValueError(
+                f"backfill_from must look like 2020-01-01, got {backfill_from!r}"
+            )
+        command += ["--backfill-from", backfill_from]
+    return command
+
+
 @task(retries=LOAD_RETRIES, retry_delay_seconds=LOAD_RETRY_DELAYS)
-def load_raw():
-    return run_command([sys.executable, "src/load_raw.py"])
+def load_raw(command):
+    return run_command(command)
 
 
 @task
@@ -91,10 +106,13 @@ def dbt_source_freshness():
 
 
 @flow
-def sarb_pipeline():
+def sarb_pipeline(backfill_from: str | None = None):
     logger = get_run_logger()
     started = time.monotonic()
-    load_lines = load_raw()
+    command = load_command(backfill_from)
+    if backfill_from:
+        logger.info("Backfill requested from %s", backfill_from)
+    load_lines = load_raw(command)
     dbt_seed()
     dbt_run()
     test_lines = dbt_test()
@@ -106,4 +124,11 @@ def sarb_pipeline():
 
 
 if __name__ == "__main__":
-    sarb_pipeline()
+    parser = argparse.ArgumentParser(description="Run the SARB pipeline once.")
+    parser.add_argument(
+        "--backfill-from",
+        metavar="YYYY-MM-DD",
+        help="also backfill history from this date (passed to load_raw.py)",
+    )
+    args = parser.parse_args()
+    sarb_pipeline(backfill_from=args.backfill_from)
