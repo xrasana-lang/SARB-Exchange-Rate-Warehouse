@@ -14,5 +14,38 @@ services:
       timeout: 5s
       retries: 5
 
+  prefect-server:
+    build: .
+    image: sarb-pipeline:dev
+    command: ["/app/.venv/bin/prefect", "server", "start", "--host", "0.0.0.0"]
+    environment:
+      PREFECT_HOME: /data/prefect
+      PREFECT_UI_API_URL: "https://${CODESPACE_NAME}-4200.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}/api"
+    ports:
+      - "4200:4200"
+    volumes:
+      - prefect_data:/data/prefect
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4200/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  pipeline:
+    build: .
+    image: sarb-pipeline:dev
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      PREFECT_API_URL: http://prefect-server:4200/api
+    depends_on:
+      db:
+        condition: service_healthy
+      prefect-server:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  prefect_data:
