@@ -36,6 +36,7 @@ jobs:
       POSTGRES_PASSWORD: ci_password
       POSTGRES_DB: ci_warehouse
       PGPASSWORD: ci_password
+      REQUIRE_DB: "1"
 
     steps:
       - uses: actions/checkout@v6

@@ -22,6 +22,8 @@ URL = "http://test.invalid/fake"
 @pytest.fixture
 def conn():
     if "POSTGRES_DB" not in os.environ:
+        if os.environ.get("REQUIRE_DB"):
+            pytest.fail("REQUIRE_DB is set but there are no database settings")
         pytest.skip("no database settings in the environment")
     connection = psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
