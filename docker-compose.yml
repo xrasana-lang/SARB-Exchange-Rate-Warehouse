@@ -14,6 +14,25 @@ services:
       timeout: 5s
       retries: 5
 
+  s3:
+    # SeaweedFS 4.58, pinned by digest because the "latest" tag moves
+    image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    container_name: sarb_s3
+    command: ["mini", "-dir=/data"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+    ports:
+      - "8333:8333"
+    volumes:
+      - s3data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "--max-time", "3", "http://localhost:8333/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
   prefect-server:
     build: .
     image: sarb-pipeline:dev
@@ -39,13 +58,17 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
+      S3_ENDPOINT_URL: http://s3:8333
       PREFECT_API_URL: http://prefect-server:4200/api
     depends_on:
       db:
         condition: service_healthy
       prefect-server:
         condition: service_healthy
+      s3:
+        condition: service_healthy
 
 volumes:
   pgdata:
   prefect_data:
+  s3data:
