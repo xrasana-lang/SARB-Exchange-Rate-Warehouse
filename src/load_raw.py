@@ -12,7 +12,9 @@ Usage: uv run --env-file .env python src/load_raw.py [FIRST_LOAD_START]
 """
 
 import argparse
+import logging
 import os
+import sys
 import uuid
 from datetime import date, timedelta
 
@@ -22,6 +24,8 @@ import requests
 from explore_sarb import BASE_URL
 
 DEFAULT_FIRST_START = "2020-01-01"
+
+log = logging.getLogger("load_raw")
 
 # series code -> days to re-fetch before the newest stored Period
 SERIES = {
@@ -95,7 +99,7 @@ def plan_window(lookback_days, latest, oldest, end, first_start, backfill_from):
 def main(first_start, backfill_from=None):
     load_id = uuid.uuid4()
     end = date.today().isoformat()
-    print(f"load_id: {load_id}")
+    log.info(f"load_id: {load_id}")
 
     conn = psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
@@ -119,14 +123,14 @@ def main(first_start, backfill_from=None):
                 lookback_days, latest, oldest, end, first_start, backfill_from
             )
             if mode == "skip":
-                print(f"{code}: backfill start {start} is not before {series_end}, nothing to fetch")
+                log.info(f"{code}: backfill start {start} is not before {series_end}, nothing to fetch")
                 continue
             if mode == "backfill":
-                print(f"{code}: backfill, fetching {start} to {series_end}")
+                log.info(f"{code}: backfill, fetching {start} to {series_end}")
             elif mode == "first_load":
-                print(f"{code}: no data yet, first load from {start}")
+                log.info(f"{code}: no data yet, first load from {start}")
             else:
-                print(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
+                log.info(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
             fetched[code] = fetch_series(code, start, series_end)
     conn.rollback()  # the reads above opened a transaction; end it cleanly
 
@@ -138,13 +142,13 @@ def main(first_start, backfill_from=None):
                     INSERT_SQL,
                     {"code": code, "url": url, "load_id": load_id, "body": body},
                 )
-                print(f"{code}: inserted {cur.rowcount} new rows")
+                log.info(f"{code}: inserted {cur.rowcount} new rows")
 
     # 3. Report any period stored in more than one version (a revision).
     with conn.cursor() as cur:
         cur.execute(REVISIONS_SQL)
         revised = cur.fetchall()
-    print("periods with more than one stored version:", dict(revised) or "none")
+    log.info("periods with more than one stored version: %s", dict(revised) or "none")
     conn.close()
 
 
@@ -152,5 +156,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Load SARB history into the raw layer.")
     parser.add_argument("first_start", nargs="?", default=DEFAULT_FIRST_START, type=iso_date)
     parser.add_argument("--backfill-from", type=iso_date, default=None)
+    logging.basicConfig(
+        stream=sys.stdout,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     args = parser.parse_args()
-    main(args.first_start, args.backfill_from)
+    try:
+        main(args.first_start, args.backfill_from)
+    except Exception:
+        log.exception("Load failed")
+        sys.exit(1)
