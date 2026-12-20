@@ -26,15 +26,21 @@ def run_command(command):
     """Run a command from the project root; raise if it exits non-zero."""
     logger = get_run_logger()
     logger.info("Running: %s", " ".join(command))
-    result = subprocess.run(
-        command, cwd=PROJECT_ROOT, capture_output=True, text=True
+    process = subprocess.Popen(
+        command,
+        cwd=PROJECT_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
     )
-    if result.stdout:
-        logger.info("Output:\n%s", result.stdout)
-    if result.returncode != 0:
-        logger.error("Error output:\n%s", result.stderr)
+    for line in process.stdout:
+        if line.strip():
+            logger.info("%s", line.rstrip())
+    returncode = process.wait()
+    if returncode != 0:
         raise RuntimeError(
-            f"Command failed with exit code {result.returncode}: {' '.join(command)}"
+            f"Command failed with exit code {returncode}: {' '.join(command)}"
         )
 
 
