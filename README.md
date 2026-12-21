@@ -37,7 +37,7 @@ Analytics-ready macro-economic data
 
 The raw layer is append-only. If SARB revises an observation, the revised API record is stored as a new row rather than overwriting the previous version. The staging layer identifies the current version of each series and period.
 
-Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Locally this is a SeaweedFS container in Docker Compose; on AWS the same code points at Amazon S3 with no code change, because the endpoint, keys and bucket come from environment settings. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`, where the date is the load date and the `load_id` is unique per run, so a rerun never overwrites an earlier object.
+Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Locally this is a SeaweedFS container in Docker Compose; the scheduled run points the same code at Neon Object Storage by changing settings only, because the endpoint, keys and bucket come from environment settings. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`, where the date is the load date and the `load_id` is unique per run, so a rerun never overwrites an earlier object.
 
 ## Project Goals
 
@@ -72,6 +72,7 @@ Every API response is also kept as an object in S3-compatible storage before the
 SARB-Exchange-Rate-Warehouse/
 ├── .github/
 │   └── workflows/
+│       ├── pipeline.yml          # Scheduled pipeline run
 │       └── tests.yml             # GitHub Actions test workflow
 ├── dbt/
 │   ├── macros/                   # Custom dbt macros
@@ -151,7 +152,7 @@ S3_BUCKET=sarb-raw
 S3_REGION=us-east-1
 ```
 
-The `S3_` settings point the loader at the local S3-compatible server. Inside Docker Compose the pipeline container overrides `S3_ENDPOINT_URL` to `http://s3:8333`. On AWS, leave `S3_ENDPOINT_URL` empty so the real S3 endpoint is used.
+The `S3_` settings point the loader at the local S3-compatible server. Inside Docker Compose the pipeline container overrides `S3_ENDPOINT_URL` to `http://s3:8333`. The scheduled GitHub Actions run sets it to the Neon storage endpoint.
 
 Do not commit `.env` or real credentials to GitHub.
 
@@ -286,6 +287,14 @@ The workflow:
 4. Creates the raw database schema and tables
 5. Runs `uv run pytest -v`
 
+### Scheduled pipeline
+
+`.github/workflows/pipeline.yml` builds the Docker image and runs the Prefect flow against a hosted Neon database (PostgreSQL 17) and Neon Object Storage. It can be started by hand and is scheduled for 16:07 UTC (18:07 South African time) on weekdays.
+
+Connection settings are stored as GitHub Actions secrets: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `PGSSLMODE`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` and `S3_REGION`.
+
+The project was first planned for AWS. Sign-up asked for card details, so it uses services that did not require a card. It has not been tested on AWS.
+
 ## Data Source
 
 The project retrieves time-series observations from the South African Reserve Bank Web API. The API response is stored in the raw layer together with the series code, source URL, load ID, and ingestion metadata.
@@ -306,7 +315,8 @@ SARB may revise historical observations. This project preserves distinct returne
 - The current series coverage is limited to the three configured SARB series.
 - A working PostgreSQL database is required for ingestion and database integration tests.
 - The Prefect UI configuration in `docker-compose.yml` includes environment-specific forwarding settings that may need adjustment outside GitHub Codespaces.
-- The project does not currently include a production deployment configuration.
+- Scheduled GitHub Actions runs can start late, and GitHub disables schedules in public repositories after 60 days without activity.
+- Prefect run history from the scheduled run is not kept; the GitHub Actions log is the record.
 - Each loader run stores one new object per series, even when nothing changed, and there is no clean-up or lifecycle rule yet.
 - The local S3 server uses development credentials over plain HTTP and is for development only.
 - Ingestion needs the object store to be reachable; the Prefect load task retries, then fails the run.
@@ -315,6 +325,7 @@ SARB may revise historical observations. This project preserves distinct returne
 ## Roadmap
 
 - [x] Store raw API responses in S3-compatible object storage
+- [x] Run the pipeline outside the development machine (GitHub Actions and Neon)
 - [ ] Expand SARB series coverage
 - [ ] Add more warehouse dimensions and facts
 - [ ] Improve production deployment documentation
