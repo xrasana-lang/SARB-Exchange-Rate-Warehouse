@@ -25,11 +25,14 @@ flowchart LR
     response --> raw[(raw.sarb_observations)]
     raw --> staging[stg_sarb_observations]
     staging --> fact[fct_observations]
+    staging --> revisions[fct_observation_revisions]
     staging --> dim[dim_series]
     fact --> mart[mart_daily_indicators]
 ```
 
 The raw table is append-only. A revised SARB observation is stored as another raw row, while the staging model marks the latest version for each `(series_code, period)` pair with `is_current`. The warehouse fact table exposes current observations; the raw layer retains the history needed for audit and revision analysis.
+
+The `fct_observation_revisions` model turns that history into an analyst-friendly table: one row per revised period, with previous and current values, change measures, version count, and current-row lineage.
 
 ## Example analytical queries
 
@@ -75,6 +78,22 @@ order by period desc, series_code
 limit 20;
 ```
 
+### Analyse revised observations
+
+```sql
+select
+    series_code,
+    period,
+    previous_value,
+    current_value,
+    absolute_change,
+    percent_change,
+    revision_count,
+    latest_loaded_at
+from warehouse.fct_observation_revisions
+order by latest_loaded_at desc;
+```
+
 ## Engineering decisions demonstrated
 
 - **Incremental loading:** each series uses a lookback window so recent revisions can be detected without reloading all history.
@@ -84,6 +103,7 @@ limit 20;
 - **Data quality:** pytest, PostgreSQL integration tests, dbt assertions, and source-freshness checks run in CI.
 - **Reproducibility:** Docker Compose provides local PostgreSQL, Prefect, and S3-compatible object storage.
 - **Operational audit:** `ops.etl_run_audit` records run status, row counts, revisions, dbt results, and failure messages.
+- **Revision analysis:** `fct_observation_revisions` exposes the latest change for each revised observation without losing raw history.
 
 ### Inspect the latest pipeline runs
 

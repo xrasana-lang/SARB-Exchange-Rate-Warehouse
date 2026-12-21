@@ -35,6 +35,45 @@ models:
         description: Current value for this series and period.
         data_tests:
           - not_null
+  - name: fct_observation_revisions
+    description: >
+      One row per series and period with more than one stored source version.
+      The raw layer retains every version; this model compares the latest value
+      with the immediately previous value and keeps current-row lineage.
+    columns:
+      - name: revision_key
+        description: Stable key formed from series_code and period.
+        data_tests:
+          - unique
+          - not_null
+      - name: series_code
+        description: SARB series code.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_series')
+                field: series_code
+      - name: period
+        description: Observation period that was revised.
+        data_tests:
+          - not_null
+      - name: previous_value
+        description: Value from the version immediately before the current version.
+        data_tests:
+          - not_null
+      - name: current_value
+        description: Latest value stored for the revised period.
+        data_tests:
+          - not_null
+      - name: revision_count
+        description: Number of distinct raw versions retained for this series and period.
+        data_tests:
+          - not_null
+      - name: current_raw_id
+        description: Raw-table lineage for the current version.
+        data_tests:
+          - not_null
   - name: mart_daily_indicators
     description: >
       One row per date with a USD/ZAR or prime rate value. Missing daily values stay empty.

@@ -88,6 +88,27 @@ caveat below.
 | `cpi_yoy` | numeric | Year-over-year CPI inflation in percent (CPI1000F), carried forward from the latest month-end on or before `observation_date` |
 | `cpi_period` | date | The month-end period of the CPI value shown in `cpi_yoy` |
 
+## Revision fact: `fct_observation_revisions`
+
+This model contains one row for each `(series_code, period)` pair with more than
+one distinct raw payload. It compares the latest stored value with the value
+from the immediately preceding version. The raw layer remains the complete
+audit history; this model is the analyst-friendly summary of changes.
+
+| Column | Meaning |
+|---|---|
+| `revision_key` | Stable key formed from series code and observation period |
+| `series_code` | SARB series code |
+| `period` | Observation period that was revised |
+| `previous_value` | Value from the version immediately before the current version |
+| `current_value` | Latest value retained for the period |
+| `revision_count` | Number of versions stored for the period |
+| `first_loaded_at` | When the first version entered the raw layer |
+| `latest_loaded_at` | When the current version entered the raw layer |
+| `current_raw_id` | Raw-table lineage for the current version |
+| `absolute_change` | `current_value - previous_value` |
+| `percent_change` | Percentage change from the previous value; null when the previous value is zero |
+
 ## Caveats
 
 - **CPI is carried forward, not point-in-time.** The `cpi_yoy` shown on a date
