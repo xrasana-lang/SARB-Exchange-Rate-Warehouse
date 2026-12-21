@@ -35,3 +35,13 @@ models:
         description: Current value for this series and period.
         data_tests:
           - not_null
+  - name: mart_daily_indicators
+    description: >
+      One row per date with a USD/ZAR or prime rate value. Missing daily values stay empty.
+      CPI is the latest month-end period on or before the date, not necessarily published by then.
+    columns:
+      - name: observation_date
+        description: Date of the daily observations.
+        data_tests:
+          - unique
+          - not_null
