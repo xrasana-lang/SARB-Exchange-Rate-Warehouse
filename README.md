@@ -20,6 +20,8 @@ SARB Web API
     v
 Python ingestion (`src/load_raw.py`)
     |
+    +--> S3-compatible object storage (raw JSON responses)
+    |
     v
 PostgreSQL raw schema
     |
@@ -34,6 +36,8 @@ Analytics-ready macro-economic data
 ```
 
 The raw layer is append-only. If SARB revises an observation, the revised API record is stored as a new row rather than overwriting the previous version. The staging layer identifies the current version of each series and period.
+
+Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Locally this is a SeaweedFS container in Docker Compose; on AWS the same code points at Amazon S3 with no code change, because the endpoint, keys and bucket come from environment settings. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`, where the date is the load date and the `load_id` is unique per run, so a rerun never overwrites an earlier object.
 
 ## Project Goals
 
@@ -53,10 +57,12 @@ The raw layer is append-only. If SARB revises an observation, the revised API re
 - pandas
 - requests
 - psycopg
+- boto3
 - Prefect
 - dbt-postgres
 - pytest
 - Docker and Docker Compose
+- SeaweedFS (local S3-compatible object storage)
 - GitHub Actions
 - uv for dependency and environment management
 
@@ -81,12 +87,15 @@ SARB-Exchange-Rate-Warehouse/
 │   ├── explore_history.py        # Historical/revision exploration
 │   ├── explore_sarb.py           # SARB API exploration and constants
 │   ├── load_raw.py               # Incremental and backfill loader
+│   ├── raw_storage.py            # Object keys, S3 client and upload helpers
 │   ├── sarb_flow.py              # Prefect pipeline flow
 │   └── serve_sarb_flow.py        # Prefect deployment entry point
 ├── tests/
 │   ├── test_load_command.py
 │   ├── test_load_raw.py
 │   ├── test_load_raw_db.py
+│   ├── test_raw_storage.py
+│   ├── test_raw_storage_client.py
 │   └── test_sarb_flow.py
 ├── .env.example
 ├── Dockerfile
@@ -135,13 +144,20 @@ POSTGRES_USER=warehouse_user
 POSTGRES_PASSWORD=change_me
 POSTGRES_DB=sarb_warehouse
 POSTGRES_PORT=5432
+S3_ENDPOINT_URL=http://localhost:8333
+S3_ACCESS_KEY=change_me
+S3_SECRET_KEY=change_me_too
+S3_BUCKET=sarb-raw
+S3_REGION=us-east-1
 ```
+
+The `S3_` settings point the loader at the local S3-compatible server. Inside Docker Compose the pipeline container overrides `S3_ENDPOINT_URL` to `http://s3:8333`. On AWS, leave `S3_ENDPOINT_URL` empty so the real S3 endpoint is used.
 
 Do not commit `.env` or real credentials to GitHub.
 
 ## Running with Docker Compose
 
-Docker Compose starts PostgreSQL, a Prefect server, and the pipeline service:
+Docker Compose starts PostgreSQL, a local S3-compatible object store (SeaweedFS), a Prefect server, and the pipeline service:
 
 ```bash
 docker compose up --build
@@ -165,7 +181,7 @@ To stop the services and remove the local database volumes:
 docker compose down -v
 ```
 
-The last command permanently removes the local PostgreSQL and Prefect data volumes.
+The last command permanently removes the local PostgreSQL, Prefect and object-storage data volumes.
 
 ## Running the Raw Loader
 
@@ -190,6 +206,8 @@ uv run --env-file .env python src/load_raw.py --backfill-from 2010-01-01
 ```
 
 Normal incremental loads re-fetch a lookback window before the newest stored observation. This allows the pipeline to detect revised values while remaining safe to run repeatedly.
+
+After fetching and before the PostgreSQL write, the loader creates the bucket if it is missing and stores each series' response as an object. If object storage is unreachable the run fails before anything is written to PostgreSQL; if PostgreSQL fails after the upload, the leftover object is harmless because its key contains that run's `load_id`.
 
 ## Running the Prefect Pipeline
 
@@ -289,10 +307,14 @@ SARB may revise historical observations. This project preserves distinct returne
 - A working PostgreSQL database is required for ingestion and database integration tests.
 - The Prefect UI configuration in `docker-compose.yml` includes environment-specific forwarding settings that may need adjustment outside GitHub Codespaces.
 - The project does not currently include a production deployment configuration.
+- Each loader run stores one new object per series, even when nothing changed, and there is no clean-up or lifecycle rule yet.
+- The local S3 server uses development credentials over plain HTTP and is for development only.
+- Ingestion needs the object store to be reachable; the Prefect load task retries, then fails the run.
 - No license has been specified in the repository yet.
 
 ## Roadmap
 
+- [x] Store raw API responses in S3-compatible object storage
 - [ ] Expand SARB series coverage
 - [ ] Add more warehouse dimensions and facts
 - [ ] Improve production deployment documentation
