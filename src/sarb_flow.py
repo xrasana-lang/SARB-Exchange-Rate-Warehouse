@@ -13,8 +13,11 @@ import sys
 import time
 from datetime import date
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from prefect import flow, get_run_logger, task
+
+from run_audit import fail_run, finish_run, start_run
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DBT = str(Path(sys.executable).parent / "dbt")
@@ -67,7 +70,29 @@ def build_summary(load_lines, test_lines, seconds):
     return f"new raw rows: {new_rows}; dbt test: {dbt_result}; took {seconds:.0f}s"
 
 
-def load_command(backfill_from=None):
+def parse_load_metrics(load_lines):
+    """Extract machine-readable metrics emitted by load_raw."""
+    pattern = re.compile(
+        r"load_metrics: fetched_observations=(\d+) inserted_rows=(\d+) revised_periods=(\d+)"
+    )
+    for line in load_lines:
+        match = pattern.search(line)
+        if match:
+            return {
+                "fetched_observations": int(match.group(1)),
+                "inserted_rows": int(match.group(2)),
+                "revised_periods": int(match.group(3)),
+            }
+    return {}
+
+
+def parse_dbt_result(test_lines):
+    """Return the dbt summary after its Done. marker, if present."""
+    line = next((line for line in test_lines if "Done." in line), "")
+    return line.split("Done.", 1)[1].strip() if line else "unknown"
+
+
+def load_command(backfill_from=None, run_id: UUID | None = None):
     """Build the loader command; reject a bad date before anything runs."""
     command = [sys.executable, "src/load_raw.py"]
     if backfill_from:
@@ -77,6 +102,8 @@ def load_command(backfill_from=None):
                 f"backfill_from must look like 2020-01-01, got {backfill_from!r}"
             )
         command += ["--backfill-from", backfill_from]
+    if run_id:
+        command += ["--run-id", str(run_id)]
     return command
 
 
@@ -109,18 +136,31 @@ def dbt_source_freshness():
 def sarb_pipeline(backfill_from: str | None = None):
     logger = get_run_logger()
     started = time.monotonic()
-    command = load_command(backfill_from)
+    run_id = uuid4()
+    command = load_command(backfill_from, run_id)
+    start_run(run_id, backfill_from)
     if backfill_from:
         logger.info("Backfill requested from %s", backfill_from)
-    load_lines = load_raw(command)
-    dbt_seed()
-    dbt_run()
-    test_lines = dbt_test()
-    dbt_source_freshness()
-    logger.info(
-        "Run summary: %s",
-        build_summary(load_lines, test_lines, time.monotonic() - started),
-    )
+    logger.info("Pipeline audit run_id: %s", run_id)
+    try:
+        load_lines = load_raw(command)
+        dbt_seed()
+        dbt_run()
+        test_lines = dbt_test()
+        dbt_source_freshness()
+        metrics = parse_load_metrics(load_lines)
+        finish_run(run_id, metrics, parse_dbt_result(test_lines))
+        logger.info(
+            "Run summary: %s",
+            build_summary(load_lines, test_lines, time.monotonic() - started),
+        )
+    except Exception as exc:
+        try:
+            fail_run(run_id, str(exc))
+        except Exception:
+            logger.exception("Could not mark audit run %s as failed", run_id)
+        logger.exception("Pipeline failed; audit run %s marked failed", run_id)
+        raise
 
 
 if __name__ == "__main__":

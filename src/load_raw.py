@@ -14,6 +14,7 @@ Usage: uv run --env-file .env python src/load_raw.py [FIRST_LOAD_START]
 """
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -99,8 +100,8 @@ def plan_window(lookback_days, latest, oldest, end, first_start, backfill_from):
     return "incremental", start, end
 
 
-def main(first_start, backfill_from=None):
-    load_id = uuid.uuid4()
+def main(first_start, backfill_from=None, run_id=None):
+    load_id = run_id or uuid.uuid4()
     today = date.today()
     end = today.isoformat()
     log.info(f"load_id: {load_id}")
@@ -150,7 +151,10 @@ def main(first_start, backfill_from=None):
         upload_response(s3, bucket, key, body)
         log.info(f"{code}: stored response as s3://{bucket}/{key}")
 
+    fetched_observations = sum(len(json.loads(body)) for _, body in fetched.values())
+
     # 2. Write everything in one transaction.
+    inserted_rows = 0
     with conn.transaction():
         with conn.cursor() as cur:
             for code, (url, body) in fetched.items():
@@ -158,20 +162,35 @@ def main(first_start, backfill_from=None):
                     INSERT_SQL,
                     {"code": code, "url": url, "load_id": load_id, "body": body},
                 )
+                inserted_rows += cur.rowcount
                 log.info(f"{code}: inserted {cur.rowcount} new rows")
 
     # 3. Report any period stored in more than one version (a revision).
     with conn.cursor() as cur:
         cur.execute(REVISIONS_SQL)
         revised = cur.fetchall()
+    revised_periods = sum(count for _, count in revised)
     log.info("periods with more than one stored version: %s", dict(revised) or "none")
+    log.info(
+        "load_metrics: fetched_observations=%d inserted_rows=%d revised_periods=%d",
+        fetched_observations,
+        inserted_rows,
+        revised_periods,
+    )
     conn.close()
+    return {
+        "run_id": load_id,
+        "fetched_observations": fetched_observations,
+        "inserted_rows": inserted_rows,
+        "revised_periods": revised_periods,
+    }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Load SARB history into the raw layer.")
     parser.add_argument("first_start", nargs="?", default=DEFAULT_FIRST_START, type=iso_date)
     parser.add_argument("--backfill-from", type=iso_date, default=None)
+    parser.add_argument("--run-id", type=uuid.UUID, default=None)
     logging.basicConfig(
         stream=sys.stdout,
         level=logging.INFO,
@@ -179,7 +198,7 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     try:
-        main(args.first_start, args.backfill_from)
+        main(args.first_start, args.backfill_from, args.run_id)
     except Exception:
         log.exception("Load failed")
         sys.exit(1)

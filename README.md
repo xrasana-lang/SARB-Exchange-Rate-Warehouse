@@ -59,6 +59,8 @@ The raw layer is append-only. If SARB revises an observation, the revised API re
 
 Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Locally this is a SeaweedFS container in Docker Compose; the scheduled run points the same code at Neon Object Storage by changing settings only, because the endpoint, keys and bucket come from environment settings. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`, where the date is the load date and the `load_id` is unique per run, so a rerun never overwrites an earlier object.
 
+Each Prefect run is recorded in `ops.etl_run_audit`. The audit record stores the run status, duration timestamps, fetched observation count, inserted row count, revised-period count, dbt test summary, and any failure message. This makes scheduled runs inspectable without relying only on GitHub Actions logs.
+
 ## Project Goals
 
 - Incremental ingestion of SARB time-series data
@@ -203,6 +205,26 @@ docker compose down -v
 ```
 
 The last command permanently removes the local PostgreSQL, Prefect and object-storage data volumes.
+
+### Inspecting pipeline runs
+
+After the initial database setup, inspect the latest pipeline runs with:
+
+```sql
+select
+    run_id,
+    started_at,
+    completed_at,
+    status,
+    fetched_observations,
+    inserted_rows,
+    revised_periods,
+    dbt_test_result,
+    error_message
+from ops.etl_run_audit
+order by started_at desc
+limit 10;
+```
 
 ## Running the Raw Loader
 

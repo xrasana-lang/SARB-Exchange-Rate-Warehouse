@@ -83,6 +83,24 @@ limit 20;
 - **Raw preservation:** API responses are stored before PostgreSQL writes, supporting replay and auditability.
 - **Data quality:** pytest, PostgreSQL integration tests, dbt assertions, and source-freshness checks run in CI.
 - **Reproducibility:** Docker Compose provides local PostgreSQL, Prefect, and S3-compatible object storage.
+- **Operational audit:** `ops.etl_run_audit` records run status, row counts, revisions, dbt results, and failure messages.
+
+### Inspect the latest pipeline runs
+
+```sql
+select
+    started_at,
+    completed_at,
+    status,
+    fetched_observations,
+    inserted_rows,
+    revised_periods,
+    dbt_test_result,
+    error_message
+from ops.etl_run_audit
+order by started_at desc
+limit 10;
+```
 
 ## Important semantic caveat
 
