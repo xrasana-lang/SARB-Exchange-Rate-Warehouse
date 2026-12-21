@@ -45,3 +45,14 @@ models:
         data_tests:
           - unique
           - not_null
+      - name: usd_zar
+        description: USD/ZAR exchange rate (SARB EXCX135D), daily. Null on days the series has no value.
+      - name: prime_rate
+        description: Prime lending rate in percent (SARB MMRD000A), daily. Null on days the series has no value.
+      - name: cpi_yoy
+        description: >
+          Year-over-year consumer price inflation in percent (SARB CPI1000F).
+          Carried forward from the most recent month-end period on or before observation_date,
+          which is not necessarily the month in which it was published.
+      - name: cpi_period
+        description: The month-end period of the CPI value shown in cpi_yoy.
