@@ -5,6 +5,8 @@ lookback before it (to catch revised values), and insert.
 Backfill mode: for each series, fetch the older range from BACKFILL_FROM up to
 the oldest stored Period, and insert.
 Append-only and idempotent in both modes.
+Each fetched response is also stored as an object in S3-compatible storage
+(see raw_storage.py) before the Postgres write.
 
 Usage: uv run --env-file .env python src/load_raw.py [FIRST_LOAD_START]
        uv run --env-file .env python src/load_raw.py --backfill-from yyyy-MM-dd
@@ -22,6 +24,7 @@ import psycopg
 import requests
 
 from explore_sarb import BASE_URL
+from raw_storage import DEFAULT_REGION, build_object_key, ensure_bucket, make_client, upload_response
 
 DEFAULT_FIRST_START = "2020-01-01"
 
@@ -98,7 +101,8 @@ def plan_window(lookback_days, latest, oldest, end, first_start, backfill_from):
 
 def main(first_start, backfill_from=None):
     load_id = uuid.uuid4()
-    end = date.today().isoformat()
+    today = date.today()
+    end = today.isoformat()
     log.info(f"load_id: {load_id}")
 
     conn = psycopg.connect(
@@ -133,6 +137,18 @@ def main(first_start, backfill_from=None):
                 log.info(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
             fetched[code] = fetch_series(code, start, series_end)
     conn.rollback()  # the reads above opened a transaction; end it cleanly
+
+    # 1b. Keep every response as an object before touching Postgres. If S3 fails,
+    # nothing has been written to Postgres; if Postgres fails later, the object
+    # is harmless because its key contains this run's load_id.
+    s3 = make_client()
+    bucket = os.environ["S3_BUCKET"]
+    if ensure_bucket(s3, bucket, os.getenv("S3_REGION") or DEFAULT_REGION):
+        log.info(f"created bucket {bucket}")
+    for code, (url, body) in fetched.items():
+        key = build_object_key(code, today, load_id)
+        upload_response(s3, bucket, key, body)
+        log.info(f"{code}: stored response as s3://{bucket}/{key}")
 
     # 2. Write everything in one transaction.
     with conn.transaction():
