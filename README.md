@@ -13,7 +13,7 @@ This project demonstrates an end-to-end data engineering workflow using Python, 
 ## Why this project is interesting
 
 - **Revision-aware ingestion:** SARB revisions are retained as new raw records and the current version is identified in staging.
-- **Idempotent incremental loads:** lookback windows detect recent revisions while duplicate payloads are ignored safely.
+- **Idempotent incremental loads:** lookback windows detect recent revisions and a record is stored only when it differs from the latest stored version of its period.
 - **Layered warehouse design:** append-only raw data flows through dbt staging into warehouse facts, dimensions, and a daily indicators mart.
 - **Reproducible operations:** the same pipeline runs locally with Docker Compose or on a scheduled GitHub Actions workflow.
 - **Data quality built in:** pytest, PostgreSQL integration tests, dbt tests, and source-freshness checks run as part of the workflow.
@@ -349,7 +349,7 @@ The project was first planned for AWS. Sign-up asked for card details, so it use
 #### Setting up the hosted environment
 
 1. In Neon, create a project in a region that offers Object Storage (this project uses US East). Set the Postgres version to 17.
-2. Run `sql/init/01_schemas.sql`, then `sql/init/02_raw_tables.sql`, against the new database, for example in the Neon SQL Editor. The workflow does not apply these files, so run any newly added statements by hand when they change. The current statements use `IF NOT EXISTS`, so running them again is safe, but it does not alter tables that already exist.
+2. Run `sql/init/01_schemas.sql`, then `sql/init/02_raw_tables.sql`, against the new database, for example in the Neon SQL Editor. The workflow does not apply these files, so run any newly added statements by hand when they change. The current statements use `IF NOT EXISTS` or `IF EXISTS`, so running them again is safe, but it does not alter tables that already exist.
 3. Create a storage credential with the `storage:read` and `storage:write` scopes.
 4. Add these GitHub Actions secrets to the repository:
 
@@ -376,7 +376,7 @@ The project is currently focused on the following series:
 | `MMRD000A` | Prime lending rate | Daily |
 | `CPI1000F` | Consumer Price Index | Monthly |
 
-SARB may revise historical observations. This project preserves distinct returned records so those revisions can be identified and analysed.
+SARB may revise historical observations. This project stores each change from the latest version, including a value changed back, so revisions can be identified and analysed.
 
 ## Known Limitations
 

@@ -106,14 +106,3 @@ def test_another_series_is_not_treated_as_the_latest_version(conn):
         assert cur.rowcount == 1
 
     assert insert(conn, records) == 0
-
-
-def test_another_series_is_not_treated_as_the_latest_version(conn):
-    records = [record("2026-12-15T00:00:00", 5.4)]
-    assert insert(conn, records) == 1
-    with conn.cursor() as cur:
-        other = json.dumps([record("2026-12-15T00:00:00", 9.9)])
-        cur.execute(INSERT_SQL, {"code": "TEST001X", "url": URL, "load_id": uuid.uuid4(), "body": other})
-        assert cur.rowcount == 1
-
-    assert insert(conn, records) == 0
