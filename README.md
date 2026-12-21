@@ -265,6 +265,13 @@ The dbt staging model, `stg_sarb_observations`, provides typed and cleaned obser
 
 The warehouse layer contains dimensional and fact models, including `dim_series` and `fct_observations`.
 
+### Daily indicators mart
+
+`warehouse.mart_daily_indicators` has one row per date with a USD/ZAR or prime lending rate value, with columns `observation_date`, `usd_zar`, `prime_rate`, `cpi_yoy` and `cpi_period`.
+
+- A missing daily value stays empty; values are not carried forward.
+- `cpi_yoy` is from the latest CPI month ending on or before the date. CPI is published after the month it describes, so do not read the column as what was known on that date.
+
 ## Testing
 
 Run the complete test suite:
@@ -326,6 +333,7 @@ SARB may revise historical observations. This project preserves distinct returne
 
 - [x] Store raw API responses in S3-compatible object storage
 - [x] Run the pipeline outside the development machine (GitHub Actions and Neon)
+- [x] Add a daily mart of exchange rate, prime rate and CPI
 - [ ] Expand SARB series coverage
 - [ ] Add more warehouse dimensions and facts
 - [ ] Improve production deployment documentation
