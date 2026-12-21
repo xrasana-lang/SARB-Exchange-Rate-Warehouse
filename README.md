@@ -1,26 +1,84 @@
-# Macro-Economic & SARB Exchange Rate Warehouse
+# SARB macroeconomic data warehouse
 
 [![Tests](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/tests.yml/badge.svg)](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/tests.yml)
 [![Pipeline](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/pipeline.yml/badge.svg)](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/pipeline.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A production-style, revision-aware data warehouse for South African macro-economic indicators from the South African Reserve Bank (SARB).
+A production-style South African macroeconomic data warehouse that ingests SARB exchange rates, prime lending rates and CPI, preserves historical revisions, and publishes tested PostgreSQL marts through dbt.
 
-The pipeline incrementally ingests SARB observations, preserves raw API responses, tracks revised values without overwriting history, and publishes tested analytical models for exchange rates, prime lending rates, and CPI.
+I designed and implemented the ingestion, raw-response archival, revision model, dbt transformations, orchestration, testing and deployment workflow.
 
-This project demonstrates an end-to-end data engineering workflow using Python, PostgreSQL, S3-compatible object storage, dbt, Prefect, Docker, and GitHub Actions.
+![SARB warehouse architecture](docs/assets/architecture.png)
 
-## Why this project is interesting
+**3 SARB series** · **2020–present history** · **74 automated tests** · **53 dbt build nodes**
 
-- **Revision-aware ingestion:** SARB revisions are retained as new raw records and the current version is identified in staging.
-- **Idempotent incremental loads:** lookback windows detect recent revisions and a record is stored only when it differs from the latest stored version of its period.
-- **Layered warehouse design:** append-only raw data flows through dbt staging into warehouse facts, dimensions, and a daily indicators mart.
-- **Reproducible operations:** the same pipeline runs locally with Docker Compose or on a scheduled GitHub Actions workflow.
-- **Data quality built in:** pytest, PostgreSQL integration tests, dbt tests, and source-freshness checks run as part of the workflow.
+**Incremental ingestion** · **Revision history** · **Weekly reconciliation** · **CI/CD**
+
+## Engineering highlights
+
+- Preserves SARB revisions in an append-only raw layer instead of overwriting historical values.
+- Handles A → B → A value changes and serializes concurrent loaders with a PostgreSQL advisory lock.
+- Stores complete API responses in S3-compatible object storage before the database write.
+- Uses versioned SQL migrations for raw and operational schemas.
+- Publishes typed dbt facts, dimensions, a revision fact and a daily macroeconomic indicators mart.
+- Runs weekly full-history reconciliation to detect revisions older than the normal incremental lookback.
+- Validates response shape, source freshness, series grain, value ranges, CPI continuity, holidays and known source gaps.
+
+## Try it in five minutes
+
+Start the local stack:
+
+```bash
+cp .env.example .env
+# Set local credentials in .env, then:
+docker compose up --build
+```
+
+Run the pipeline once from another terminal:
+
+```bash
+uv run --env-file .env python src/sarb_flow.py
+```
+
+Open the Prefect UI at `http://localhost:4200`, then query the published mart:
+
+```sql
+select
+    observation_date,
+    usd_zar,
+    prime_rate,
+    cpi_yoy,
+    cpi_period
+from warehouse.mart_daily_indicators
+order by observation_date desc
+limit 10;
+```
+
+Representative output from the included 2025 snapshot:
+
+| observation_date | usd_zar | prime_rate | cpi_yoy |
+|---|---:|---:|---:|
+| 2025-01-02 | 18.7604 | 11.25 | 3.20 |
+| 2025-01-03 | 18.7730 | 11.25 | 3.20 |
+
+The repository also includes a [2025 source snapshot and portfolio showcase](docs/portfolio-showcase.md), so the analytical output can be reviewed without running the full stack.
+
+## Data-quality coverage
+
+| Check | What it protects against |
+|---|---|
+| Revision-history tests | Overwriting historical SARB values |
+| Grain tests | Duplicate series-period rows |
+| Value-range tests | Unit swaps and corrupted values |
+| Holiday-aware gap tests | False alarms on non-trading days |
+| CPI continuity tests | Missing monthly observations |
+| Source-freshness checks | Stale ingestion |
+| Response-shape validation | Malformed or empty API responses |
+| CI dbt build | Broken models or tests merging unnoticed |
 
 ## Portfolio showcase
 
-See the [portfolio showcase](docs/portfolio-showcase.md) for a real 2025 SARB source snapshot, warehouse model diagram, example analytical queries, and the project’s key engineering decisions.
+See the [portfolio showcase](docs/portfolio-showcase.md) for a real 2025 SARB source snapshot, example analytical queries, and the project’s key engineering decisions.
 
 ![SARB macroeconomic indicators for 2025](docs/assets/sarb-indicators-2025.png)
 
@@ -28,25 +86,16 @@ The project currently loads and models:
 
 - USD/ZAR exchange rates (`EXCX135D`)
 - Prime lending rate (`MMRD000A`)
-- Consumer Price Index (CPI) (`CPI1000F`)
-
-The pipeline uses Python for ingestion, Prefect for workflow orchestration, PostgreSQL for storage, and dbt for transformation and data-quality testing.
-
-> **Status:** Work in progress.
+- Consumer Price Index (`CPI1000F`), represented as year-on-year inflation percentage
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    api[SARB Web API] --> loader[Python loader]
-    loader -->|1. store response| objects[(Object storage)]
-    loader -->|2. insert new rows| raw
-    subgraph db [PostgreSQL]
-        raw[raw: append-only] --> staging[staging: dbt view]
-        staging --> warehouse[warehouse: fct_observations and dim_series]
-        warehouse --> mart[mart_daily_indicators]
-    end
-```
+The pipeline moves data through four layers:
+
+1. **Ingestion:** Python fetches SARB data with retries and validates every response.
+2. **Raw storage:** complete responses go to S3-compatible storage, while versioned records go to PostgreSQL.
+3. **Transformation:** dbt types observations, selects current values, tracks revisions and builds warehouse marts.
+4. **Operations:** Prefect, migrations, advisory locking, GitHub Actions and source-freshness checks manage execution.
 
 Prefect runs the load, dbt build and freshness check in order. A Saturday hosted run performs a full historical reconciliation to find late revisions.
 
@@ -55,11 +104,17 @@ Prefect runs the load, dbt build and freshness check in order. A Saturday hosted
 | Local | By hand or Prefect schedule | Postgres container | SeaweedFS container |
 | Hosted | GitHub Actions, by hand or schedule | Neon | Neon Object Storage |
 
-The raw layer is append-only. If SARB revises an observation, the revised API record is stored as a new row rather than overwriting the previous version. The staging layer identifies the current version of each series and period.
+The raw layer is append-only for values. If SARB revises an observation, the revised API record is stored as a new row rather than overwriting the previous version. The staging layer identifies the current version of each series and period.
 
-Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Locally this is a SeaweedFS container in Docker Compose; the scheduled run points the same code at Neon Object Storage by changing settings only, because the endpoint, keys and bucket come from environment settings. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`, where the date is the load date and each pipeline run has its own `load_id`, so a later run never overwrites an earlier run's objects. A task retry within the same run reuses the ID and can overwrite that run's objects.
+Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`.
 
-Each Prefect run is recorded in `ops.etl_run_audit`. The audit record stores the run status, duration timestamps, fetched observation count, inserted row count, revised-period count, dbt test summary, and any failure message. This makes scheduled runs inspectable without relying only on GitHub Actions logs.
+Each Prefect run is recorded in `ops.etl_run_audit`, including status, observation counts, inserted rows, revised-period counts, dbt results and failure details.
+
+## Resume-ready summary
+
+- Built a revision-aware SARB macroeconomic warehouse with Python, PostgreSQL, dbt, Prefect, Docker and GitHub Actions.
+- Implemented incremental ingestion, raw-response archival, PostgreSQL advisory locking, versioned migrations and weekly historical reconciliation.
+- Added 74 automated tests and 53 dbt build nodes covering data grain, source freshness, domain ranges, public holidays, CPI continuity and revision behavior.
 
 ## Project Goals
 
@@ -102,14 +157,18 @@ SARB-Exchange-Rate-Warehouse/
 │   │   ├── staging/              # Typed and cleaned views
 │   │   └── warehouse/            # Analytics-ready tables
 │   └── dbt_project.yml
+├── docs/
+│   ├── assets/                   # Architecture and sample output visuals
+│   ├── data_dictionary.md
+│   └── portfolio-showcase.md
 ├── sql/
-│   └── init/
-│       ├── 01_schemas.sql        # Database schemas
-│       └── 02_raw_tables.sql     # Raw SARB table and run audit table
+│   ├── init/                     # Docker Compose bootstrap SQL
+│   └── migrations/               # Versioned production schema changes
 ├── src/
 │   ├── explore_history.py        # Historical/revision exploration
 │   ├── explore_sarb.py           # SARB API exploration and constants
-│   ├── load_raw.py               # Incremental and backfill loader
+│   ├── load_raw.py               # Incremental, reconciliation and backfill loader
+│   ├── migrate.py                # Versioned schema migration runner
 │   ├── raw_storage.py            # Object keys, S3 client and upload helpers
 │   ├── sarb_flow.py              # Prefect pipeline flow
 │   └── serve_sarb_flow.py        # Prefect deployment entry point
@@ -119,6 +178,8 @@ SARB-Exchange-Rate-Warehouse/
 │   ├── test_load_raw_db.py
 │   ├── test_raw_storage.py
 │   ├── test_raw_storage_client.py
+│   ├── test_flow_audit.py
+│   ├── test_run_audit_db.py
 │   └── test_sarb_flow.py
 ├── .env.example
 ├── Dockerfile

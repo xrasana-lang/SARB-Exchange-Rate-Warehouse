@@ -1,0 +1,21 @@
+flowchart LR
+    api["SARB Web API"] --> fetch["Python loader\nretry + response validation"]
+    fetch --> rawobj[("S3-compatible\nraw responses")]
+    fetch --> raw[("PostgreSQL raw\nappend-only versions")]
+    raw --> stage["dbt staging\ntyped observations"]
+    stage --> facts["Warehouse facts\ncurrent values + revisions"]
+    stage --> dim["Series dimension"]
+    facts --> mart["Daily indicators mart"]
+    mart --> analyst["Analyst SQL / dashboard"]
+    ci["GitHub Actions\npytest + dbt build"] -. validates .-> fetch
+    migrate["Versioned migrations"] -. prepares .-> raw
+    lock["PostgreSQL advisory lock"] -. serializes .-> fetch
+
+    classDef source fill:#e8f1ff,stroke:#2563eb,color:#0f172a
+    classDef storage fill:#ecfdf5,stroke:#059669,color:#0f172a
+    classDef transform fill:#fff7ed,stroke:#ea580c,color:#0f172a
+    classDef ops fill:#f5f3ff,stroke:#7c3aed,color:#0f172a
+    class api source
+    class rawobj,raw storage
+    class stage,facts,dim,mart,analyst transform
+    class ci,migrate,lock ops
