@@ -1,6 +1,22 @@
 # Macro-Economic & SARB Exchange Rate Warehouse
 
-A Python-based data engineering pipeline that ingests South African macro-economic data from the South African Reserve Bank (SARB) into a PostgreSQL data warehouse.
+[![Tests](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/tests.yml/badge.svg)](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/tests.yml)
+[![Pipeline](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/pipeline.yml/badge.svg)](https://github.com/xrasana-lang/SARB-Exchange-Rate-Warehouse/actions/workflows/pipeline.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+A production-style, revision-aware data warehouse for South African macro-economic indicators from the South African Reserve Bank (SARB).
+
+The pipeline incrementally ingests SARB observations, preserves raw API responses, tracks revised values without overwriting history, and publishes tested analytical models for exchange rates, prime lending rates, and CPI.
+
+This project demonstrates an end-to-end data engineering workflow using Python, PostgreSQL, S3-compatible object storage, dbt, Prefect, Docker, and GitHub Actions.
+
+## Why this project is interesting
+
+- **Revision-aware ingestion:** SARB revisions are retained as new raw records and the current version is identified in staging.
+- **Idempotent incremental loads:** lookback windows detect recent revisions while duplicate payloads are ignored safely.
+- **Layered warehouse design:** append-only raw data flows through dbt staging into warehouse facts, dimensions, and a daily indicators mart.
+- **Reproducible operations:** the same pipeline runs locally with Docker Compose or on a scheduled GitHub Actions workflow.
+- **Data quality built in:** pytest, PostgreSQL integration tests, dbt tests, and source-freshness checks run as part of the workflow.
 
 The project currently loads and models:
 
