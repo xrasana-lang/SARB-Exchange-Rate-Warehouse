@@ -300,6 +300,24 @@ Connection settings are stored as GitHub Actions secrets: `POSTGRES_HOST`, `POST
 
 The project was first planned for AWS. Sign-up asked for card details, so it uses services that did not require a card. It has not been tested on AWS.
 
+#### Setting up the hosted environment
+
+1. In Neon, create a project in a region that offers Object Storage (this project uses US East). Set the Postgres version to 17.
+2. Run `sql/init/01_schemas.sql`, then `sql/init/02_raw_tables.sql`, once against the new database, for example in the Neon SQL Editor.
+3. Create a storage credential with the `storage:read` and `storage:write` scopes.
+4. Add these GitHub Actions secrets to the repository:
+
+| Secret | Value |
+|---|---|
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | From the direct (not pooled) connection string; the port is 5432 |
+| `PGSSLMODE` | `require` |
+| `S3_ENDPOINT_URL` | The branch storage endpoint |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | From the storage credential |
+| `S3_BUCKET` | `sarb-raw` (the loader creates it if missing) |
+| `S3_REGION` | The region of the Neon project, such as `us-east-1` |
+
+5. In the Actions tab, run the `pipeline` workflow by hand. On an empty database it loads history from 2020-01-01. Check the log for the `Run summary` line.
+
 ## Data Source
 
 The project retrieves time-series observations from the South African Reserve Bank Web API. The API response is stored in the raw layer together with the series code, source URL, load ID, and ingestion metadata.
