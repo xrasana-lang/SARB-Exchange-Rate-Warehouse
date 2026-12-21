@@ -57,7 +57,7 @@ Prefect runs the load, dbt seed, run, test and freshness check in order.
 
 The raw layer is append-only. If SARB revises an observation, the revised API record is stored as a new row rather than overwriting the previous version. The staging layer identifies the current version of each series and period.
 
-Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Locally this is a SeaweedFS container in Docker Compose; the scheduled run points the same code at Neon Object Storage by changing settings only, because the endpoint, keys and bucket come from environment settings. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`, where the date is the load date and the `load_id` is unique per run, so a rerun never overwrites an earlier object.
+Every API response is also kept as an object in S3-compatible storage before the PostgreSQL write. Locally this is a SeaweedFS container in Docker Compose; the scheduled run points the same code at Neon Object Storage by changing settings only, because the endpoint, keys and bucket come from environment settings. Object keys have the form `raw/sarb/<series_code>/<yyyy>/<mm>/<dd>/<load_id>.json`, where the date is the load date and each pipeline run has its own `load_id`, so a later run never overwrites an earlier run's objects. A task retry within the same run reuses the ID and can overwrite that run's objects.
 
 Each Prefect run is recorded in `ops.etl_run_audit`. The audit record stores the run status, duration timestamps, fetched observation count, inserted row count, revised-period count, dbt test summary, and any failure message. This makes scheduled runs inspectable without relying only on GitHub Actions logs.
 
@@ -105,7 +105,7 @@ SARB-Exchange-Rate-Warehouse/
 ├── sql/
 │   └── init/
 │       ├── 01_schemas.sql        # Database schemas
-│       └── 02_raw_tables.sql     # Raw SARB table
+│       └── 02_raw_tables.sql     # Raw SARB table and run audit table
 ├── src/
 │   ├── explore_history.py        # Historical/revision exploration
 │   ├── explore_sarb.py           # SARB API exploration and constants
@@ -349,7 +349,7 @@ The project was first planned for AWS. Sign-up asked for card details, so it use
 #### Setting up the hosted environment
 
 1. In Neon, create a project in a region that offers Object Storage (this project uses US East). Set the Postgres version to 17.
-2. Run `sql/init/01_schemas.sql`, then `sql/init/02_raw_tables.sql`, once against the new database, for example in the Neon SQL Editor.
+2. Run `sql/init/01_schemas.sql`, then `sql/init/02_raw_tables.sql`, against the new database, for example in the Neon SQL Editor. The workflow does not apply these files, so run any newly added statements by hand when they change. The current statements use `IF NOT EXISTS`, so running them again is safe, but it does not alter tables that already exist.
 3. Create a storage credential with the `storage:read` and `storage:write` scopes.
 4. Add these GitHub Actions secrets to the repository:
 
