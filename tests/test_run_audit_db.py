@@ -19,6 +19,16 @@ def run_id(conn, monkeypatch):
     return uuid.uuid4()
 
 
+UNTOUCHED = ("running", None, False, 0, 0, 0, None, None)
+
+
+def start_bystander(conn):
+    """Start a second run that the code under test must leave alone."""
+    other_id = uuid.uuid4()
+    run_audit.start_run(other_id)
+    return other_id
+
+
 def audit_row(conn, run_id):
     return conn.execute(
         """
@@ -41,8 +51,14 @@ def test_start_run_records_a_running_run(conn, run_id):
 
 
 def test_finish_run_records_success_and_clears_the_error(conn, run_id):
+    other_id = start_bystander(conn)
     run_audit.start_run(run_id)
     run_audit.fail_run(run_id, "earlier problem")
+    # fail_run set a finish time; clear it so finish_run has to set its own
+    conn.execute(
+        "UPDATE ops.etl_run_audit SET completed_at = NULL WHERE run_id = %s",
+        (run_id,),
+    )
     metrics = {"fetched_observations": 24, "inserted_rows": 3, "revised_periods": 1}
 
     run_audit.finish_run(run_id, metrics, "PASS=45")
@@ -50,9 +66,11 @@ def test_finish_run_records_success_and_clears_the_error(conn, run_id):
     assert audit_row(conn, run_id) == (
         "success", None, True, 24, 3, 1, "PASS=45", None
     )
+    assert audit_row(conn, other_id) == UNTOUCHED
 
 
 def test_fail_run_records_failure_and_cuts_a_long_message(conn, run_id):
+    other_id = start_bystander(conn)
     run_audit.start_run(run_id)
 
     run_audit.fail_run(run_id, "x" * 5000)
@@ -60,3 +78,4 @@ def test_fail_run_records_failure_and_cuts_a_long_message(conn, run_id):
     assert audit_row(conn, run_id) == (
         "failed", None, True, 0, 0, 0, None, "x" * 4000
     )
+    assert audit_row(conn, other_id) == UNTOUCHED
