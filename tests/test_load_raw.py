@@ -73,12 +73,12 @@ def test_http_session_retries_transient_statuses():
     session = load_raw.build_http_session()
     retries = session.adapters["https://"].max_retries
     assert retries.total == 4
-    assert retries.status_forcelist == load_raw.HTTP_RETRY_STATUS_CODES
+    assert retries.status_forcelist == (429, 500, 502, 503, 504)
     assert "GET" in retries.allowed_methods
     session.close()
 
 
-@pytest.mark.parametrize("body", ["not-json", "{\"Value\": 5.4}", "[5.4]"])
+@pytest.mark.parametrize("body", ["not-json", "{\"Value\": 5.4}", "[5.4]", "{}"])
 def test_fetch_series_rejects_invalid_response_shapes(monkeypatch, body):
     monkeypatch.setattr(
         load_raw.requests,
