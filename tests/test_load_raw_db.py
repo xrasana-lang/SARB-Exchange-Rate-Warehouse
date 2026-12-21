@@ -81,3 +81,28 @@ def test_a_revised_value_is_stored_as_a_new_row(conn):
     assert insert(conn, [record("2026-12-15T00:00:00", 5.4)]) == 1
     assert insert(conn, [record("2026-12-15T00:00:00", 5.5)]) == 1
     assert stored(conn) == (2, 1)  # two versions of one period
+
+
+def test_a_value_changed_back_is_stored_again(conn):
+    assert insert(conn, [record("2026-12-15T00:00:00", 5.4)]) == 1
+    assert insert(conn, [record("2026-12-15T00:00:00", 5.5)]) == 1
+    assert insert(conn, [record("2026-12-15T00:00:00", 5.4)]) == 1
+    assert stored(conn) == (3, 1)  # three versions of one period
+
+
+def test_a_duplicate_inside_one_response_is_stored_once(conn):
+    same = record("2026-12-15T00:00:00", 5.4)
+
+    assert insert(conn, [same, same]) == 1
+    assert stored(conn) == (1, 1)
+
+
+def test_another_series_is_not_treated_as_the_latest_version(conn):
+    records = [record("2026-12-15T00:00:00", 5.4)]
+    assert insert(conn, records) == 1
+    with conn.cursor() as cur:
+        other = json.dumps([record("2026-12-15T00:00:00", 9.9)])
+        cur.execute(INSERT_SQL, {"code": "TEST001X", "url": URL, "load_id": uuid.uuid4(), "body": other})
+        assert cur.rowcount == 1
+
+    assert insert(conn, records) == 0

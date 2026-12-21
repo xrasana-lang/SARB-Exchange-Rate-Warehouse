@@ -58,8 +58,19 @@ WHERE series_code = %s
 INSERT_SQL = """
 INSERT INTO raw.sarb_observations (series_code, payload, source_url, load_id)
 SELECT %(code)s, rec, %(url)s, %(load_id)s
-FROM jsonb_array_elements(%(body)s::jsonb) AS rec
-ON CONFLICT ON CONSTRAINT uq_sarb_observations_series_hash DO NOTHING
+FROM (
+    SELECT DISTINCT rec
+    FROM jsonb_array_elements(%(body)s::jsonb) AS rec
+) AS incoming
+WHERE rec IS DISTINCT FROM (
+    -- the latest stored version of this period (NULL if there is none)
+    SELECT stored.payload
+    FROM raw.sarb_observations AS stored
+    WHERE stored.series_code = %(code)s
+      AND stored.payload->>'Period' = rec->>'Period'
+    ORDER BY stored.loaded_at DESC, stored.raw_id DESC
+    LIMIT 1
+)
 """
 
 REVISIONS_SQL = """

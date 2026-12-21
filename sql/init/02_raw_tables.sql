@@ -1,5 +1,5 @@
 -- raw layer: append-only copy of what the SARB API returned.
--- One row per distinct record per series; a revised value becomes a new row.
+-- A row is added when a record differs from the latest stored version of its period.
 
 CREATE TABLE IF NOT EXISTS raw.sarb_observations (
     raw_id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -8,9 +8,15 @@ CREATE TABLE IF NOT EXISTS raw.sarb_observations (
     payload_hash  TEXT GENERATED ALWAYS AS (md5(payload::text)) STORED,
     source_url    TEXT        NOT NULL,
     load_id       UUID        NOT NULL,
-    loaded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT uq_sarb_observations_series_hash UNIQUE (series_code, payload_hash)
+    loaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Older databases have a uniqueness rule that blocks a value changed back.
+ALTER TABLE raw.sarb_observations
+    DROP CONSTRAINT IF EXISTS uq_sarb_observations_series_hash;
+
+CREATE INDEX IF NOT EXISTS ix_sarb_observations_latest
+    ON raw.sarb_observations (series_code, (payload->>'Period'), loaded_at DESC, raw_id DESC);
 
 COMMENT ON TABLE raw.sarb_observations IS
     'Untouched SARB API records plus load metadata. Append-only; revisions are kept as new rows.';
