@@ -48,7 +48,7 @@ flowchart TD
     end
 ```
 
-Prefect runs the load, dbt seed, run, test and freshness check in order.
+Prefect runs the load, dbt build and freshness check in order. A Saturday hosted run performs a full historical reconciliation to find late revisions.
 
 | Run | Started by | PostgreSQL | Object storage |
 |---|---|---|---|
@@ -252,18 +252,19 @@ uv run --env-file .env python src/load_raw.py --backfill-from 2010-01-01
 
 Normal incremental loads re-fetch a lookback window before the newest stored observation. This allows the pipeline to detect revised values while remaining safe to run repeatedly.
 
+The hosted pipeline performs a full reconciliation every Saturday with `--reconcile`. This re-fetches the configured history and catches revisions older than the normal lookback window.
+
 After fetching and before the PostgreSQL write, the loader creates the bucket if it is missing and stores each series' response as an object. If object storage is unreachable the run fails before anything is written to PostgreSQL; if PostgreSQL fails after the upload, the leftover object is harmless because its key contains that run's `load_id`.
 
 ## Running the Prefect Pipeline
 
 The Prefect flow runs the pipeline steps in order:
 
-1. Load raw SARB observations
-2. Run dbt seeds
-3. Build dbt models
-4. Run dbt tests
-5. Check source freshness
-6. Log a run summary
+1. Apply database migrations
+2. Load raw SARB observations
+3. Run `dbt build`, which seeds, builds and tests the dbt graph
+4. Check source freshness
+5. Log a run summary
 
 Run the pipeline once:
 
@@ -287,9 +288,7 @@ From the repository root, run:
 
 ```bash
 uv run dbt debug --project-dir dbt --profiles-dir dbt
-uv run dbt seed --project-dir dbt --profiles-dir dbt
-uv run dbt run --project-dir dbt --profiles-dir dbt
-uv run dbt test --project-dir dbt --profiles-dir dbt
+uv run dbt build --project-dir dbt --profiles-dir dbt
 uv run dbt source freshness --project-dir dbt --profiles-dir dbt
 ```
 
@@ -340,7 +339,7 @@ The workflow:
 
 ### Scheduled pipeline
 
-`.github/workflows/pipeline.yml` builds the Docker image and runs the Prefect flow against a hosted Neon database (PostgreSQL 17) and Neon Object Storage. It can be started by hand and is scheduled for 16:07 UTC (18:07 South African time) on weekdays.
+`.github/workflows/pipeline.yml` builds the Docker image and runs the Prefect flow against a hosted Neon database (PostgreSQL 17) and Neon Object Storage. It can be started by hand, runs incrementally on weekdays, and performs a full reconciliation on Saturdays.
 
 Connection settings are stored as GitHub Actions secrets: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `PGSSLMODE`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` and `S3_REGION`.
 
@@ -349,7 +348,7 @@ The project was first planned for AWS. Sign-up asked for card details, so it use
 #### Setting up the hosted environment
 
 1. In Neon, create a project in a region that offers Object Storage (this project uses US East). Set the Postgres version to 17.
-2. Run `sql/init/01_schemas.sql`, then `sql/init/02_raw_tables.sql`, against the new database, for example in the Neon SQL Editor. The workflow does not apply these files, so run any newly added statements by hand when they change. The current statements use `IF NOT EXISTS` or `IF EXISTS`, so running them again is safe, but it does not alter tables that already exist.
+2. The pipeline applies the numbered files in `sql/migrations/` before each run. For a manual bootstrap, run `uv run --env-file .env python src/migrate.py` once. The `sql/init/` files remain a simple Docker Compose bootstrap path.
 3. Create a storage credential with the `storage:read` and `storage:write` scopes.
 4. Add these GitHub Actions secrets to the repository:
 
@@ -389,7 +388,6 @@ SARB may revise historical observations. This project stores each change from th
 - Each loader run stores one new object per series, even when nothing changed, and there is no clean-up or lifecycle rule yet.
 - The local S3 server uses development credentials over plain HTTP and is for development only.
 - Ingestion needs the object store to be reachable; the Prefect load task retries, then fails the run.
-- No license has been specified in the repository yet.
 
 ## Roadmap
 
@@ -403,7 +401,6 @@ SARB may revise historical observations. This project stores each change from th
 - [ ] Add visualisations or a reporting layer
 - [ ] Add more end-to-end database tests
 - [ ] Document the production Prefect deployment process
-- [ ] Choose and add an open-source license
 
 ## Contributing
 

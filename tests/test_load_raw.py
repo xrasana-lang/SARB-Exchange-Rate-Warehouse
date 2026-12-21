@@ -78,7 +78,7 @@ def test_http_session_retries_transient_statuses():
     session.close()
 
 
-@pytest.mark.parametrize("body", ["not-json", "{\"Value\": 5.4}", "[5.4]", "{}"])
+@pytest.mark.parametrize("body", ["not-json", "{\"Value\": 5.4}", "[5.4]", "{}", "[]"])
 def test_fetch_series_rejects_invalid_response_shapes(monkeypatch, body):
     monkeypatch.setattr(
         load_raw.requests,
@@ -132,3 +132,10 @@ def test_plan_window_backfill_skips_when_start_is_after_oldest():
 def test_plan_window_backfill_with_nothing_stored_runs_to_today():
     result = plan_window(14, None, None, END, "2020-01-01", "2020-01-01")
     assert result == ("backfill", "2020-01-01", END)
+
+
+def test_plan_window_reconcile_fetches_the_full_configured_history():
+    result = plan_window(
+        14, datetime(2026, 12, 17), datetime(2020, 1, 2), END, "2020-01-01", None, True
+    )
+    assert result == ("reconcile", "2020-01-01", END)

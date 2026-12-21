@@ -38,12 +38,12 @@ def test_reports_unknown_rows_when_the_loader_wording_is_not_recognised():
 
 def test_takes_the_dbt_result_from_the_done_line():
     summary = build_summary(LOAD_LINES, TEST_LINES, 10)
-    assert "dbt test: PASS=28 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=28;" in summary
+    assert "dbt build: PASS=28 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=28;" in summary
 
 
 def test_reports_unknown_dbt_result_without_a_done_line():
     summary = build_summary(LOAD_LINES, ["Completed successfully"], 10)
-    assert "dbt test: unknown;" in summary
+    assert "dbt build: unknown;" in summary
 
 
 def test_rounds_the_seconds():

@@ -51,11 +51,24 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Create the raw schema and table
+      - name: Apply database migrations
+        run: uv run python src/migrate.py
+
+      - name: Add dbt fixture observations
         run: |
-          for f in sql/init/*.sql; do
-            psql -v ON_ERROR_STOP=1 -h localhost -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "$f"
-          done
+          psql -v ON_ERROR_STOP=1 -h localhost -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<'SQL'
+          INSERT INTO raw.sarb_observations (series_code, payload, source_url, load_id)
+          VALUES
+            ('EXCX135D', '{"Period":"2020-01-02T00:00:00","Value":"14.25","Timeseries":"EXCX135D"}', 'ci', gen_random_uuid()),
+            ('MMRD000A', '{"Period":"2020-01-02T00:00:00","Value":"10.00","Timeseries":"MMRD000A"}', 'ci', gen_random_uuid()),
+            ('CPI1000F', '{"Period":"2020-01-31T00:00:00","Value":"4.50","Timeseries":"CPI1000F"}', 'ci', gen_random_uuid());
+          SQL
 
       - name: Run the tests
         run: uv run pytest -v
+
+      - name: Build and test dbt project
+        run: uv run dbt build --project-dir dbt --profiles-dir dbt
+
+      - name: Check dbt source freshness
+        run: uv run dbt source freshness --project-dir dbt --profiles-dir dbt

@@ -17,6 +17,7 @@ RUN useradd --create-home --uid 10001 app \
 
 COPY src ./src
 COPY --chown=app:app dbt ./dbt
+COPY --chown=app:app sql ./sql
 
 USER 10001
 

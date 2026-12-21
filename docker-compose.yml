@@ -54,6 +54,7 @@ services:
   pipeline:
     build: .
     image: sarb-pipeline:dev
+    command: ["/bin/sh", "-c", "/app/.venv/bin/python src/migrate.py && /app/.venv/bin/python src/serve_sarb_flow.py"]
     env_file: .env
     environment:
       POSTGRES_HOST: db

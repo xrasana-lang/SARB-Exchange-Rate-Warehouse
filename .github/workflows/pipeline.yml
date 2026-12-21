@@ -3,7 +3,8 @@ name: pipeline
 on:
   workflow_dispatch:
   schedule:
-    - cron: "7 16 * * 1-5"  # 18:07 South African time, weekdays
+    - cron: "7 16 * * 1-5"  # incremental load, 18:07 South African time
+    - cron: "7 16 * * 6"    # weekly full reconciliation, Saturday
 
 permissions:
   contents: read
@@ -42,4 +43,10 @@ jobs:
             -e POSTGRES_HOST -e POSTGRES_PORT -e POSTGRES_USER -e POSTGRES_PASSWORD \
             -e POSTGRES_DB -e PGSSLMODE \
             -e S3_ENDPOINT_URL -e S3_ACCESS_KEY -e S3_SECRET_KEY -e S3_BUCKET -e S3_REGION \
-            sarb-pipeline:ci /app/.venv/bin/python src/sarb_flow.py
+            sarb-pipeline:ci sh -c '
+              /app/.venv/bin/python src/migrate.py &&
+              if [ "$(date -u +%u)" = "6" ]; then
+                /app/.venv/bin/python src/sarb_flow.py --reconcile;
+              else
+                /app/.venv/bin/python src/sarb_flow.py;
+              fi'

@@ -10,6 +10,7 @@ Each fetched response is also stored as an object in S3-compatible storage
 
 Usage: uv run --env-file .env python src/load_raw.py [FIRST_LOAD_START]
        uv run --env-file .env python src/load_raw.py --backfill-from yyyy-MM-dd
+       uv run --env-file .env python src/load_raw.py --reconcile
        FIRST_LOAD_START (yyyy-MM-dd) only matters for a series with no rows yet.
 """
 
@@ -35,6 +36,7 @@ log = logging.getLogger("load_raw")
 
 HTTP_TIMEOUT_SECONDS = 30
 HTTP_RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
+ADVISORY_LOCK_KEY = 716294381
 
 # series code -> days to re-fetch before the newest stored Period
 SERIES = {
@@ -121,16 +123,20 @@ def fetch_series(code, start, end, session=None):
         raise ValueError(f"SARB returned invalid JSON for {code}") from exc
     if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
         raise ValueError(f"SARB returned an unexpected response shape for {code}")
+    if not payload:
+        raise ValueError(f"SARB returned no observations for {code}")
     return url, response.text
 
 
-def plan_window(lookback_days, latest, oldest, end, first_start, backfill_from):
+def plan_window(lookback_days, latest, oldest, end, first_start, backfill_from, reconcile=False):
     """Decide one series' fetch window. Pure: no database, no network.
 
     latest / oldest: newest / oldest stored Period as datetimes, or None.
     Returns (mode, start, series_end); mode is 'skip', 'backfill',
     'first_load' or 'incremental'.
     """
+    if reconcile:
+        return "reconcile", first_start, end
     if backfill_from:
         series_end = oldest.date().isoformat() if oldest is not None else end
         if backfill_from >= series_end:
@@ -142,13 +148,8 @@ def plan_window(lookback_days, latest, oldest, end, first_start, backfill_from):
     return "incremental", start, end
 
 
-def main(first_start, backfill_from=None, run_id=None):
-    load_id = run_id or uuid.uuid4()
-    today = date.today()
-    end = today.isoformat()
-    log.info(f"load_id: {load_id}")
-
-    conn = psycopg.connect(
+def connect():
+    return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
         port=os.getenv("POSTGRES_PORT", "5432"),
         dbname=os.environ["POSTGRES_DB"],
@@ -156,76 +157,110 @@ def main(first_start, backfill_from=None, run_id=None):
         password=os.environ["POSTGRES_PASSWORD"],
     )
 
-    # 1. Decide each series' window and fetch everything before writing anything.
-    fetched = {}
-    with build_http_session() as http, conn.cursor() as cur:
-        for code, lookback_days in SERIES.items():
-            cur.execute(LATEST_SQL, (code,))
-            latest = cur.fetchone()[0]
-            oldest = None
-            if backfill_from:
-                cur.execute(OLDEST_SQL, (code,))
-                oldest = cur.fetchone()[0]
-            mode, start, series_end = plan_window(
-                lookback_days, latest, oldest, end, first_start, backfill_from
+
+def main(first_start, backfill_from=None, run_id=None, reconcile=False):
+    load_id = run_id or uuid.uuid4()
+    today = date.today()
+    end = today.isoformat()
+    log.info(f"load_id: {load_id}")
+
+    lock_conn = connect()
+    try:
+        # Serialize all loaders, including local, scheduled and manually started runs.
+        lock_conn.execute("SELECT pg_advisory_lock(%s)", (ADVISORY_LOCK_KEY,))
+        lock_conn.commit()
+
+        # 1. Decide windows, close the read connection, then fetch from SARB.
+        fetched = {}
+        read_conn = connect()
+        try:
+            with read_conn.cursor() as cur:
+                for code, lookback_days in SERIES.items():
+                    cur.execute(LATEST_SQL, (code,))
+                    latest = cur.fetchone()[0]
+                    oldest = None
+                    if backfill_from:
+                        cur.execute(OLDEST_SQL, (code,))
+                        oldest = cur.fetchone()[0]
+                    mode, start, series_end = plan_window(
+                        lookback_days, latest, oldest, end, first_start, backfill_from, reconcile
+                    )
+                    if mode == "skip":
+                        log.info(f"{code}: backfill start {start} is not before {series_end}, nothing to fetch")
+                        continue
+                    if mode == "backfill":
+                        log.info(f"{code}: backfill, fetching {start} to {series_end}")
+                    elif mode == "reconcile":
+                        log.info(f"{code}: reconciliation, fetching {start} to {series_end}")
+                    elif mode == "first_load":
+                        log.info(f"{code}: no data yet, first load from {start}")
+                    else:
+                        log.info(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
+                    fetched[code] = (start, series_end)
+        finally:
+            read_conn.rollback()
+            read_conn.close()
+
+        with build_http_session() as http:
+            fetched = {
+                code: fetch_series(code, start, series_end, http)
+                for code, (start, series_end) in fetched.items()
+            }
+
+        # 1b. Keep every response as an object before touching Postgres. If S3 fails,
+        # nothing has been written to Postgres; if Postgres fails later, the object
+        # is harmless because its key contains this run's load_id.
+        s3 = make_client()
+        bucket = os.environ["S3_BUCKET"]
+        if ensure_bucket(s3, bucket, os.getenv("S3_REGION") or DEFAULT_REGION):
+            log.info(f"created bucket {bucket}")
+        for code, (url, body) in fetched.items():
+            key = build_object_key(code, today, load_id)
+            upload_response(s3, bucket, key, body)
+            log.info(f"{code}: stored response as s3://{bucket}/{key}")
+
+        fetched_observations = sum(len(json.loads(body)) for _, body in fetched.values())
+
+        # 2. Write everything in one transaction on a short-lived connection.
+        write_conn = connect()
+        try:
+            inserted_rows = 0
+            with write_conn.transaction():
+                with write_conn.cursor() as cur:
+                    for code, (url, body) in fetched.items():
+                        cur.execute(
+                            INSERT_SQL,
+                            {"code": code, "url": url, "load_id": load_id, "body": body},
+                        )
+                        inserted_rows += cur.rowcount
+                        log.info(f"{code}: inserted {cur.rowcount} new rows")
+
+            # 3. Report distinct periods stored in more than one version.
+            with write_conn.cursor() as cur:
+                cur.execute(REVISIONS_SQL)
+                revised = cur.fetchall()
+            revised_periods = sum(count for _, count in revised)
+            log.info("periods with more than one stored version: %s", dict(revised) or "none")
+            log.info(
+                "load_metrics: fetched_observations=%d inserted_rows=%d revised_periods=%d",
+                fetched_observations,
+                inserted_rows,
+                revised_periods,
             )
-            if mode == "skip":
-                log.info(f"{code}: backfill start {start} is not before {series_end}, nothing to fetch")
-                continue
-            if mode == "backfill":
-                log.info(f"{code}: backfill, fetching {start} to {series_end}")
-            elif mode == "first_load":
-                log.info(f"{code}: no data yet, first load from {start}")
-            else:
-                log.info(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
-            fetched[code] = fetch_series(code, start, series_end, http)
-    conn.rollback()  # the reads above opened a transaction; end it cleanly
-
-    # 1b. Keep every response as an object before touching Postgres. If S3 fails,
-    # nothing has been written to Postgres; if Postgres fails later, the object
-    # is harmless because its key contains this run's load_id.
-    s3 = make_client()
-    bucket = os.environ["S3_BUCKET"]
-    if ensure_bucket(s3, bucket, os.getenv("S3_REGION") or DEFAULT_REGION):
-        log.info(f"created bucket {bucket}")
-    for code, (url, body) in fetched.items():
-        key = build_object_key(code, today, load_id)
-        upload_response(s3, bucket, key, body)
-        log.info(f"{code}: stored response as s3://{bucket}/{key}")
-
-    fetched_observations = sum(len(json.loads(body)) for _, body in fetched.values())
-
-    # 2. Write everything in one transaction.
-    inserted_rows = 0
-    with conn.transaction():
-        with conn.cursor() as cur:
-            for code, (url, body) in fetched.items():
-                cur.execute(
-                    INSERT_SQL,
-                    {"code": code, "url": url, "load_id": load_id, "body": body},
-                )
-                inserted_rows += cur.rowcount
-                log.info(f"{code}: inserted {cur.rowcount} new rows")
-
-    # 3. Report any period stored in more than one version (a revision).
-    with conn.cursor() as cur:
-        cur.execute(REVISIONS_SQL)
-        revised = cur.fetchall()
-    revised_periods = sum(count for _, count in revised)
-    log.info("periods with more than one stored version: %s", dict(revised) or "none")
-    log.info(
-        "load_metrics: fetched_observations=%d inserted_rows=%d revised_periods=%d",
-        fetched_observations,
-        inserted_rows,
-        revised_periods,
-    )
-    conn.close()
-    return {
-        "run_id": load_id,
-        "fetched_observations": fetched_observations,
-        "inserted_rows": inserted_rows,
-        "revised_periods": revised_periods,
-    }
+            return {
+                "run_id": load_id,
+                "fetched_observations": fetched_observations,
+                "inserted_rows": inserted_rows,
+                "revised_periods": revised_periods,
+            }
+        finally:
+            write_conn.close()
+    finally:
+        try:
+            lock_conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK_KEY,))
+            lock_conn.commit()
+        finally:
+            lock_conn.close()
 
 
 if __name__ == "__main__":
@@ -233,6 +268,7 @@ if __name__ == "__main__":
     parser.add_argument("first_start", nargs="?", default=DEFAULT_FIRST_START, type=iso_date)
     parser.add_argument("--backfill-from", type=iso_date, default=None)
     parser.add_argument("--run-id", type=uuid.UUID, default=None)
+    parser.add_argument("--reconcile", action="store_true")
     logging.basicConfig(
         stream=sys.stdout,
         level=logging.INFO,
@@ -240,7 +276,7 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     try:
-        main(args.first_start, args.backfill_from, args.run_id)
+        main(args.first_start, args.backfill_from, args.run_id, args.reconcile)
     except Exception:
         log.exception("Load failed")
         sys.exit(1)
