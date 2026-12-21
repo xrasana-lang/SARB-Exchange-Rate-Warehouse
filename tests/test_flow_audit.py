@@ -82,3 +82,10 @@ def test_bad_backfill_date_writes_no_audit_record(calls):
         sarb_flow.sarb_pipeline.fn("yesterday")
 
     assert calls == []
+
+
+def test_backfill_date_reaches_the_audit_record_and_the_loader(calls):
+    sarb_flow.sarb_pipeline.fn("2020-01-01")
+
+    assert calls[0] == ("start_run", calls[0][1], "2020-01-01")
+    assert "2020-01-01" in calls[1][1]
