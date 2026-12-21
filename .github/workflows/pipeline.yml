@@ -2,6 +2,8 @@ name: pipeline
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "7 16 * * 1-5"  # 18:07 South African time, weekdays
 
 permissions:
   contents: read
