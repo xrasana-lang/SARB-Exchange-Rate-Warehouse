@@ -18,6 +18,12 @@ This project demonstrates an end-to-end data engineering workflow using Python, 
 - **Reproducible operations:** the same pipeline runs locally with Docker Compose or on a scheduled GitHub Actions workflow.
 - **Data quality built in:** pytest, PostgreSQL integration tests, dbt tests, and source-freshness checks run as part of the workflow.
 
+## Portfolio showcase
+
+See the [portfolio showcase](docs/portfolio-showcase.md) for a real 2025 SARB source snapshot, warehouse model diagram, example analytical queries, and the project’s key engineering decisions.
+
+![SARB macroeconomic indicators for 2025](docs/assets/sarb-indicators-2025.png)
+
 The project currently loads and models:
 
 - USD/ZAR exchange rates (`EXCX135D`)
