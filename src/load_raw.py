@@ -23,6 +23,8 @@ from datetime import date, timedelta
 
 import psycopg
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from explore_sarb import BASE_URL
 from raw_storage import DEFAULT_REGION, build_object_key, ensure_bucket, make_client, upload_response
@@ -30,6 +32,9 @@ from raw_storage import DEFAULT_REGION, build_object_key, ensure_bucket, make_cl
 DEFAULT_FIRST_START = "2020-01-01"
 
 log = logging.getLogger("load_raw")
+
+HTTP_TIMEOUT_SECONDS = 30
+HTTP_RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
 
 # series code -> days to re-fetch before the newest stored Period
 SERIES = {
@@ -75,10 +80,36 @@ def iso_date(text):
     return date.fromisoformat(text).isoformat()
 
 
-def fetch_series(code, start, end):
+def build_http_session():
+    """Build a GET session with bounded retries for transient API failures."""
+    retry = Retry(
+        total=4,
+        connect=4,
+        read=4,
+        status=4,
+        backoff_factor=1,
+        status_forcelist=HTTP_RETRY_STATUS_CODES,
+        allowed_methods=frozenset({"GET"}),
+        respect_retry_after_header=True,
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session = requests.Session()
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+def fetch_series(code, start, end, session=None):
     url = f"{BASE_URL}/WebIndicators/Shared/GetTimeseriesObservations/{code}/{start}/{end}"
-    response = requests.get(url, timeout=30)
+    client = session or requests
+    response = client.get(url, timeout=HTTP_TIMEOUT_SECONDS)
     response.raise_for_status()
+    try:
+        payload = json.loads(response.text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"SARB returned invalid JSON for {code}") from exc
+    if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
+        raise ValueError(f"SARB returned an unexpected response shape for {code}")
     return url, response.text
 
 
@@ -116,7 +147,7 @@ def main(first_start, backfill_from=None, run_id=None):
 
     # 1. Decide each series' window and fetch everything before writing anything.
     fetched = {}
-    with conn.cursor() as cur:
+    with build_http_session() as http, conn.cursor() as cur:
         for code, lookback_days in SERIES.items():
             cur.execute(LATEST_SQL, (code,))
             latest = cur.fetchone()[0]
@@ -136,7 +167,7 @@ def main(first_start, backfill_from=None, run_id=None):
                 log.info(f"{code}: no data yet, first load from {start}")
             else:
                 log.info(f"{code}: newest stored {latest.date()}, fetching {start} to {end}")
-            fetched[code] = fetch_series(code, start, series_end)
+            fetched[code] = fetch_series(code, start, series_end, http)
     conn.rollback()  # the reads above opened a transaction; end it cleanly
 
     # 1b. Keep every response as an object before touching Postgres. If S3 fails,

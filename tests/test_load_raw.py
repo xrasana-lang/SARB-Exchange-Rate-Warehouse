@@ -69,6 +69,27 @@ def test_fetch_series_raises_on_http_error(monkeypatch):
         load_raw.fetch_series("EXCX135D", "2026-12-01", "2026-12-17")
 
 
+def test_http_session_retries_transient_statuses():
+    session = load_raw.build_http_session()
+    retries = session.adapters["https://"].max_retries
+    assert retries.total == 4
+    assert retries.status_forcelist == load_raw.HTTP_RETRY_STATUS_CODES
+    assert "GET" in retries.allowed_methods
+    session.close()
+
+
+@pytest.mark.parametrize("body", ["not-json", "{\"Value\": 5.4}", "[5.4]"])
+def test_fetch_series_rejects_invalid_response_shapes(monkeypatch, body):
+    monkeypatch.setattr(
+        load_raw.requests,
+        "get",
+        lambda url, timeout: FakeResponse(text=body),
+    )
+
+    with pytest.raises(ValueError, match="SARB returned"):
+        load_raw.fetch_series("EXCX135D", "2026-12-01", "2026-12-17")
+
+
 END = "2026-12-19"
 
 

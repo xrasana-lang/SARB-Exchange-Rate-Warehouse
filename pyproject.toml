@@ -9,6 +9,7 @@ dependencies = [
     "prefect>=3.9.8",
     "psycopg[binary]>=3.3.10",
     "requests>=2.34.2",
+    "urllib3>=2.5.0",
 ]
 
 [dependency-groups]

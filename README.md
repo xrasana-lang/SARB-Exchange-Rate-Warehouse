@@ -230,6 +230,8 @@ limit 10;
 
 The raw loader connects to PostgreSQL, fetches SARB observations, and writes them to `raw.sarb_observations` in one transaction.
 
+SARB requests use a 30-second timeout and a bounded retry policy for transient connection/read failures and HTTP 429, 500, 502, 503, and 504 responses. The loader validates that each response is a JSON list of objects before storing it; malformed or unexpected responses fail the run rather than entering the raw layer.
+
 Run an initial load, using the default start date of `2020-01-01`:
 
 ```bash
