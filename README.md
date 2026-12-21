@@ -14,26 +14,24 @@ The pipeline uses Python for ingestion, Prefect for workflow orchestration, Post
 
 ## Architecture
 
-```text
-SARB Web API
-    |
-    v
-Python ingestion (`src/load_raw.py`)
-    |
-    +--> S3-compatible object storage (raw JSON responses)
-    |
-    v
-PostgreSQL raw schema
-    |
-    v
- dbt staging views
-    |
-    v
- dbt warehouse tables
-    |
-    v
-Analytics-ready macro-economic data
+```mermaid
+flowchart TD
+    api[SARB Web API] --> loader[Python loader]
+    loader -->|1. store response| objects[(Object storage)]
+    loader -->|2. insert new rows| raw
+    subgraph db [PostgreSQL]
+        raw[raw: append-only] --> staging[staging: dbt view]
+        staging --> warehouse[warehouse: fct_observations and dim_series]
+        warehouse --> mart[mart_daily_indicators]
+    end
 ```
+
+Prefect runs the load, dbt seed, run, test and freshness check in order.
+
+| Run | Started by | PostgreSQL | Object storage |
+|---|---|---|---|
+| Local | By hand or Prefect schedule | Postgres container | SeaweedFS container |
+| Hosted | GitHub Actions, by hand or schedule | Neon | Neon Object Storage |
 
 The raw layer is append-only. If SARB revises an observation, the revised API record is stored as a new row rather than overwriting the previous version. The staging layer identifies the current version of each series and period.
 
