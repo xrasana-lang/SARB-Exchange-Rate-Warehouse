@@ -11,7 +11,13 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /data/prefect \
+    && chown app:app /data/prefect
+
 COPY src ./src
-COPY dbt ./dbt
+COPY --chown=app:app dbt ./dbt
+
+USER 10001
 
 CMD ["/app/.venv/bin/python", "src/serve_sarb_flow.py"]
